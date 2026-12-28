@@ -11,6 +11,16 @@ const SCHEMA_VERSION='2';
 function table(){global $wpdb;return $wpdb->prefix.'olama_staff_attendance_events';}
 function install(){
     global $wpdb;
+    // init also runs before REST dispatch. Keep database error HTML out of JSON.
+    $previous=$wpdb->suppress_errors();
+    try{
+        installSchema();
+    }finally{
+        $wpdb->suppress_errors($previous);
+    }
+}
+function installSchema(){
+    global $wpdb;
     require_once ABSPATH.'wp-admin/includes/upgrade.php';
     $t=table();
     dbDelta("CREATE TABLE $t (
@@ -30,6 +40,8 @@ function install(){
         VALUES (1,'mutex','','2000-01-01',0,0,'{}')");
     if($result!==false && $wpdb->get_var("SELECT kind FROM $t WHERE id=1")==='mutex'){
         update_option('oa_schema',SCHEMA_VERSION);
+    }else{
+        error_log('Olama Attendance: staff schema initialization failed. Check table structure and database permissions.');
     }
 }
 function today(){return wp_date('Y-m-d',null,new \DateTimeZone('Asia/Amman'));}

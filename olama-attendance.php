@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.1.1
+ * Version: 0.1.2
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -42,8 +42,8 @@ add_action('admin_menu',function(){
 });
 function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
-    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.1.0');
-    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.1.0',true);
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.1.2');
+    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.1.2',true);
     wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/attendance/')),'admin'=>is_admin()]);
     echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
 }
@@ -75,7 +75,9 @@ add_action('rest_api_init',function(){
           'callback'=>function($r)use($op,$read){
               global $wpdb;
               nocache_headers();
+              $previous=$wpdb->suppress_errors();
               try{
+                  check(get_option('oa_schema')===SCHEMA_VERSION,'تعذر تهيئة قاعدة بيانات دوام الموظفين. راجع سجل أخطاء الخادم.',503);
                   check(ready(),'تعذر الوصول إلى دليل الموظفين',503);
                   if(!$read){
                       check($wpdb->query('START TRANSACTION')!==false);
@@ -88,6 +90,8 @@ add_action('rest_api_init',function(){
                   if(!$read)$wpdb->query('ROLLBACK');
                   $known=$e instanceof Fault;
                   return new \WP_Error($known?'oa_'.substr(md5($e->getMessage()),0,8):'oa_error',$known?$e->getMessage():'تعذر تنفيذ العملية',['status'=>$known?$e->getCode():500]);
+              }finally{
+                  $wpdb->suppress_errors($previous);
               }
           }
         ]);

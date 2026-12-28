@@ -18,7 +18,12 @@ const has=k=>state.caps.includes(k);
 const tabs={home:['دوامي','home'],history:['السجل','clock'],requests:['طلباتي','file'],account:['حسابي','user'],monitor:['المتابعة','calendar'],settings:['الإعدادات','pen']};
 async function api(path,data){
  const res=await fetch(oaPortal.url+path,{method:data?'POST':'GET',cache:'no-store',headers:{'X-WP-Nonce':oaPortal.nonce,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
- const json=await res.json();
+ let json;
+ try{json=await res.json();}
+ catch{
+   throw Error(res.redirected?'انتهت جلسة الدخول. حدّث الصفحة وسجّل الدخول مجدداً.':
+    'تعذر قراءة رد خادم الدوام ('+res.status+'). حدّث الصفحة. إذا استمرت المشكلة، راجع سجل أخطاء ووردبريس.');
+ }
  if(!res.ok)throw Error(json.message||'تعذر الاتصال');
  return json;
 }
@@ -161,7 +166,10 @@ async function download(){
 }
 async function run(fn){
  if(busy)return;busy=true;root.setAttribute('aria-busy','true');
- try{await fn();}catch(e){alert(e.message);if(!root.querySelector('header'))root.innerHTML=button('إعادة المحاولة','reload');}
+ try{await fn();}catch(e){
+   if(root.querySelector('header'))alert(e.message);
+   else root.innerHTML=card('<p role="alert">'+esc(e.message)+'</p>'+button('إعادة المحاولة','reload'));
+ }
  finally{busy=false;root.removeAttribute('aria-busy');}
 }
 root.onclick=ev=>{
