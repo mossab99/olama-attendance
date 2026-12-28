@@ -121,7 +121,28 @@ function can($cap){
     return current_user_can('manage_options')|| (actor()&&olama_users_can('olama_attendance_'.$cap));
 }
 function allow($ok){check($ok,'غير مصرح بهذه العملية',403);}
-function config(){return last(rows('config'))['settings']??['mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];}
+function config(){
+    global $wpdb;
+    $id=$wpdb->get_var('SELECT MAX(id) FROM '.table()." WHERE kind='config'");
+    check(!$wpdb->last_error,'تعذر قراءة الإعدادات',503);
+    if(!$id)return ['mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];
+    $record=last(rows('config',null,null,null,$id));
+    return ['_published'=>$record['day'],'_version'=>$record['id']]+$record['settings'];
+}
+// Use the latest publication on or before the workday. The first publication
+// also supplies the baseline for any explicitly backdated initial plans.
+function workPolicy($c,$d){
+    if(!isset($c['_published'])||$d>=$c['_published'])return $c;
+    static $history=[];
+    $key=$c['_version'];
+    $history[$key]??=rows('config');
+    $chosen=$history[$key][0];
+    foreach($history[$key] as $version){
+        if($version['day']>$d)break;
+        $chosen=$version;
+    }
+    return ['_published'=>$chosen['day'],'_version'=>$chosen['id']]+$chosen['settings'];
+}
 function scope($cfg,$e){
     return current_user_can('manage_options')||in_array($e,$cfg['scope'][get_current_user_id()]??[],true);
 }

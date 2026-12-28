@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.1.2
+ * Version: 0.2.0
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -12,6 +12,7 @@ defined('ABSPATH') || exit;
 require_once __DIR__.'/store.php';
 require_once __DIR__.'/day.php';
 require_once __DIR__.'/actions.php';
+require_once __DIR__.'/digest.php';
 
 const CAPS = [
  'self'=>'دوامي','view'=>'متابعة الدوام','review'=>'مراجعة الطلبات','correct'=>'اقتراح تصحيح',
@@ -21,6 +22,7 @@ const CAPS = [
  'reopen'=>'إعادة الفتح','final_reports'=>'الكشوف المعتمدة'
 ];
 register_activation_hook(__FILE__, __NAMESPACE__.'\install');
+register_activation_hook(__FILE__, __NAMESPACE__.'\syncDigest');
 add_action('init',function(){
     if(get_option('oa_schema')!==SCHEMA_VERSION) install();
 });
@@ -34,7 +36,7 @@ add_action('olama_users_register_modules',function(){
     olama_users_register_module(['id'=>'olama_attendance','plugin'=>'olama-attendance','label'=>'إدارة الدوام والإجازات','capability'=>'olama_attendance_self','items'=>$items]);
 });
 add_filter('olama_dashboard_cards',function($cards){
-    $cards[]=['id'=>'olama-attendance','label'=>'دوامي','description'=>'إدارة الدوام والإجازات','icon'=>'dashicons-clock','active'=>true,'accent'=>'#064ad9','accent_rgb'=>'6,74,217','capability'=>'olama_attendance_self','primary_url'=>home_url('/attendance/'),'submenus'=>[]];
+    $cards[]=['id'=>'olama-attendance','label'=>'دوامي','description'=>'إدارة الدوام والإجازات','icon'=>'dashicons-clock','active'=>true,'accent'=>'#064ad9','accent_rgb'=>'6,74,217','capability'=>'olama_attendance_self','primary_url'=>home_url('/dawami/'),'submenus'=>[]];
     return $cards;
 });
 add_action('admin_menu',function(){
@@ -42,17 +44,17 @@ add_action('admin_menu',function(){
 });
 function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
-    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.1.2');
-    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.1.2',true);
-    wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/attendance/')),'admin'=>is_admin()]);
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.2.0');
+    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.2.0',true);
+    wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
     echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
 }
 add_shortcode('olama_staff_attendance',function(){
-    if(!is_user_logged_in()) return '<a href="'.esc_url(wp_login_url(home_url('/attendance/'))).'">تسجيل الدخول</a>';
+    if(!is_user_logged_in()) return '<a href="'.esc_url(wp_login_url(home_url('/dawami/'))).'">تسجيل الدخول</a>';
     ob_start();render();return ob_get_clean();
 });
 add_action('template_redirect',function(){
-    $direct=untrailingslashit(wp_parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH))===wp_parse_url(home_url('/attendance'),PHP_URL_PATH);
+    $direct=untrailingslashit(wp_parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH))===wp_parse_url(home_url('/dawami'),PHP_URL_PATH);
     if(is_singular() && has_shortcode(get_post()->post_content,'olama_attendance')) return;
     if(!$direct && !(is_singular() && has_shortcode(get_post()->post_content,'olama_staff_attendance'))) return;
     nocache_headers();
@@ -67,8 +69,8 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['state','monitor','settings','enroll','browser','begin','verify','request','decide','publish','trip','period','export'] as $op){
-        $read=in_array($op,['state','monitor','settings'],true);
+    foreach(['state','monitor','settings','enroll','browser','begin','verify','request','decide','publish','draft','trips','trip','period','export'] as $op){
+        $read=in_array($op,['state','monitor','settings','trips'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',
           'permission_callback'=>fn($r)=>is_user_logged_in() && wp_verify_nonce($r->get_header('X-WP-Nonce'),'wp_rest'),
@@ -85,6 +87,7 @@ add_action('rest_api_init',function(){
                   }
                   $result=dispatch($op,$read?$r->get_query_params():($r->get_json_params()?:[]));
                   if(!$read) check($wpdb->query('COMMIT')!==false);
+                  if($op==='publish')syncDigest();
                   return rest_ensure_response($result);
               }catch(\Throwable $e){
                   if(!$read)$wpdb->query('ROLLBACK');

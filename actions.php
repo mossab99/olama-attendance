@@ -71,7 +71,7 @@ function punch($op,$c,$e,$p){
     $action=$day['actions'][0]??null;
     check($action&&$action['key']===($a['key']??$p['key']??''),'تغيّر الإجراء أو انتهت نافذته',409);
     $key=$action['key'];$gps=$action['gps'];
-    $version=hash('sha256',serialize([last(rows('config'))['id'],$day['slots'],$day['events'],$action]));
+    $version=hash('sha256',serialize([$c['_version'],$day['slots'],$day['events'],$action]));
     if($op==='begin'){
         $previous=last($attempts);
         if($previous&&$previous['browser']===$browser&&$previous['version']===$version&&$previous['day']===$d&&$now-$previous['stamp']<60){
@@ -83,7 +83,7 @@ function punch($op,$c,$e,$p){
         return compact('token','gps');
     }
     check($version===$a['version'],'تغيّر التكليف، حدّث الصفحة',409);
-    $outcome=$gps?geo($c['sites'][$action['site']],$p['reading']??[],$now):'escort';
+    $outcome=$gps?geo(workPolicy($c,$d)['sites'][$action['site']],$p['reading']??[],$now):'escort';
     if(in_array($outcome,['inside','escort'],true)){
         check(!isset($day['events'][$key]),'مسجل مسبقاً',409);
         put('event',$e,$d,compact('ref','key','outcome','browser','version')+['effective'=>(int)$a['stamp'],'assignment'=>$day['slots'],'site'=>$action['site']]);
@@ -188,23 +188,55 @@ function calendarInfo(){
     }
     return $years;
 }
+const CAMPUS=['lat'=>31.941411970560566,'lng'=>36.00130759685276];
 function dispatch($op,$p){
     $GLOBALS['oaRead']=[];
     $c=config();$uid=get_current_user_id();
     $self=actor();
     $me=(string)($self->employee_id??'');
     $d=dateOK($p['day']??today());
-    if($op==='settings'||$op==='publish'){
+    if($op==='trips'){
+        allow(can('transport'));
+        $choices=[];
+        foreach(calendarInfo() as $year){
+            if($year['start']>$d||$year['end']<$d)continue;
+            foreach(['morning','afternoon'] as $direction){
+                foreach(trips($year['id'],$direction) as $t){
+                    $choices[]=['year'=>$year['id'],'direction'=>$direction,'trip'=>$t['id'],
+                        'bus'=>$t['bus_number']??$t['bus_id'],'round'=>$t['bus_trip_number']];
+                }
+            }
+        }
+        return $choices;
+    }
+    if(in_array($op,['settings','publish','draft'],true)){
         allow(can('configure')&&can('manage_sites')&&can('manage_schedules'));
-        if($op==='settings')return ['calendar'=>calendarInfo(),'settings'=>$c,'staff'=>array_values(roster()),'version'=>last(rows('config'))['id']??0];
+        $live=last(rows('config'));
+        $version=$live['id']??0;
+        $draft=last(rows('draft','admin:'.$uid));
+        if(($draft['base']??null)!=$version||!$draft)$draft=[];
+        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>array_values(roster()),
+            'version'=>$version,'published'=>$live['stamp']??null,'author'=>$live['actor']??null,
+            'draft'=>$draft['settings']??null,'revision'=>$draft['id']??0];
         check(($p['version']??null)==(last(rows('config'))['id']??0),'تغيّرت الإعدادات',409);
-        $settings=$p['settings'];validate($settings);
+        check(($p['revision']??0)==($draft['id']??0),'تم تعديل المسودة. أعد تحميل الصفحة',409);
+        $settings=$p['settings']??null;
+        if(is_array($settings))unset($settings['_version'],$settings['_published']);
+        check(is_array($settings)&&strlen(wp_json_encode($settings))<1000000);
+        if(isset($settings['sites']['school'])){
+            $settings['sites']['school']=CAMPUS+$settings['sites']['school'];
+        }
+        if($op==='draft'){
+            foreach(['plans','sites','pilot','balances','scope'] as $field)check(is_array($settings[$field]??null));
+            return ['revision'=>put('draft','admin:'.$uid,today(),['settings'=>$settings,'base'=>$version])];
+        }
+        validate($settings);
         return put('config','',today(),compact('settings')+['reason'=>note($p)]);
     }
     if($op==='monitor'||$op==='export')return monitor($c,$d,$p,$op==='export');
     if($op==='state'){
         $caps=array_values(array_filter(array_keys(CAPS),__NAMESPACE__.'\can'));
-        allow($caps);
+        check($caps,'يلزم ربط حسابك بموظف نشط ومنح صلاحية دوامي. راجع مسؤول الحسابات.',403);
         $base=compact('caps')+['today'=>today(),'now'=>time(),'mode'=>$c['mode']];
         if(!$self||!can('self'))return $base;
         $b=device($me);

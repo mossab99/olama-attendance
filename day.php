@@ -27,12 +27,16 @@ function validate($c){
         check(is_int($c[$k]??null)&&$c[$k]>=($k==='late'||$k==='early'?0:1)&&$c[$k]<=$limit);
     foreach($c['sites'] as $s){
         foreach(['lat'=>90,'lng'=>180,'radius'=>5000,'accuracy'=>500] as $key=>$limit)
-            check(is_numeric($s[$key]??null)&&abs($s[$key])<=$limit,'تحقق من الموقع');
+            check(is_numeric($s[$key]??null)&&abs($s[$key])<=$limit,['lat'=>'تحقق من خط العرض','lng'=>'تحقق من خط الطول والفاصلة العشرية','accuracy'=>'الدقة يجب ألا تتجاوز 500 متر','radius'=>'نصف القطر يجب ألا يتجاوز 5000 متر'][$key]);
         check($s['accuracy']>0&&$s['radius']>0);
     }
     foreach(array_merge([$c['pilot']],array_values($c['scope'])) as $ids)
         foreach($ids as $e)check(is_string($e)&&isset(roster()[$e]),'رقم الموظف غير صحيح');
     foreach($c['balances'] as $types) foreach($types as $n)check(is_int($n)&&$n>=0);
+    check(is_array($c['digest']??[]));
+    foreach($c['digest']??[] as $id){
+        check(is_string($id)&&isset(roster()[$id])&&digestAllowed($c,roster()[$id]),'اختر مستلمين لديهم صلاحية متابعة الدوام');
+    }
     $seen=[];
     foreach($c['plans'] as $plan){
         $from=dateOK($plan['from']);$to=dateOK($plan['to']);check($from<=$to);
@@ -54,9 +58,11 @@ function validate($c){
             }
         }
     }
+    if($c['mode']==='pilot')foreach($c['pilot'] as $id)check(isset($seen[$id]),'أضف كل مشارك في التجربة إلى جدول دوام');
     if(in_array($c['mode'],['pilot','active']))check($seen&&$c['sites']&&($c['mode']==='active'||$c['pilot']),'أكمل إعداد الموقع والجدول والتجربة');
 }
 function schedule($c,$e,$d){
+    $c=workPolicy($c,$d);
     $best=null;
     foreach($c['plans'] as $p){
         if($d<$p['from']||$d>$p['to']||!in_array($e,$p['staff'],true)||!in_array((int)date('w',strtotime($d)),$p['days'],true))continue;
@@ -115,6 +121,7 @@ function editable($e,$d){
 function day($c,$e,$d){
     $state=period($e,$d);
     if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
+    $c=workPolicy($c,$d);
     $slots=schedule($c,$e,$d);
     $conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
     foreach(assignments($d) as $a){
@@ -136,7 +143,7 @@ function day($c,$e,$d){
             case 'overtime':$approved+=$r['minutes']*60;break;
         }
     }
-    $required=$worked=$late=$beyond=$early=$missing=$credit=0;
+    $running=$settled=$required=$worked=$late=$beyond=$early=$missing=$credit=0;
     $actions=[];
     foreach($slots as $i=>&$s){
         $a=$s['start'];$b=$s['finish'];
@@ -149,7 +156,7 @@ function day($c,$e,$d){
         $beyond+=$in?max(0,$in-$a-$c['late']*60):0;
         $early+=$out?max(0,$b-$out-$c['early']*60):0;
         $steps=['in'=>[$a,isset($s['morning'])]];
-        $away=0;
+        $away=0;$x=$y=null;
         if(isset($permissions[$i])){
             $p=$permissions[$i];
             $steps['exit']=[$p['start'],false];$steps['return']=[$p['finish'],false];
@@ -165,6 +172,10 @@ function day($c,$e,$d){
             if($in>=$out)$conflict=true;
             $worked+=max(0,$out-$in-$away);
         }
+        if($in&&!$out&&time()<$b){
+            $running+=max(0,($x&&!$y?$x:time())-$in-$away);
+        }
+        if($out||time()>=$b)$settled+=max(0,$b-$a);
         foreach($steps as $key=>[$due,$bus]){
             $id="$i-$key";
             if(isset($events[$id]))continue;
@@ -187,7 +198,7 @@ function day($c,$e,$d){
     if($conflict)$actions=[];
     usort($actions,fn($x,$y)=>abs(time()-$x['due'])<=>abs(time()-$y['due']));
     $extra=max(0,$worked-$required);
-    $deficit=max(0,$required-$worked-$credit);
+    $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    return compact('d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    return compact('running','d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
 }

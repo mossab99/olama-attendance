@@ -48,6 +48,7 @@ function closePeriod($c,$e,$d,$p){
 }
 function monitor($c,$d,$p,$export){
     primeReport($d);
+    $policy=workPolicy($c,$d);
     $view=can('view');$final=can('final_reports');
     allow($view||$final||can('manage_browsers')||can('transport')||can('review')||can('leave')||can('overtime'));
     if($export)allow(can('export')&&($view||$final));
@@ -57,6 +58,7 @@ function monitor($c,$d,$p,$export){
     foreach(roster() as $person){
         $e=$person['eid'];
         if(!scope($c,$e)||(!empty($p['employee'])&&$p['employee']!==$e))continue;
+        if($export&&isset($p['visible'])&&!in_array($e,$p['visible'],true))continue;
         $period=period($e,$d);$stage=$period['stage']??'open';
         if(!$export&&can('manage_browsers'))foreach(browsers($e) as $b)
             $devices[]=$person+array_intersect_key($b,array_flip(['ref','stamp','expires','status']));
@@ -80,18 +82,19 @@ function monitor($c,$d,$p,$export){
             $ok=!empty($s['in'])&&$s['in']<=$cutoff;
             if($first&&!$ok)$digest['missing'][]=$person['name'];
             if(!$ok&&isset($s['morning']))$digest['boarding'][]=$person['name'];
-            if($ok&&$s['in']>$s['start']+$c['late']*60)$digest['late'][]=$person['name'];
+            if($ok&&$s['in']>$s['start']+$policy['late']*60)$digest['late'][]=$person['name'];
             if($first){$due++;$arrived+=(int)$ok;$first=false;}
             elseif(!$ok)$later++;
         }
         $history=[];
         if(!empty($p['employee']))foreach(monthDays($d) as $date)$history[]=day($c,$e,$date);
-        $staff[]=$person+compact('stage','row','history')+['version'=>$period['id']??0];
+        $staff[]=$person+compact('stage','row','history')+['version'=>$period['id']??$policy['_version']??0];
     }
-    if($export)put('export','',$d,['count'=>count($staff),'cutoff'=>$cutoff]);
+    if($export)put('export','',$d,['count'=>count($staff),'cutoff'=>$cutoff,'filter'=>sanitize_key($p['filter']??'all')]);
     if($export)return ['staff'=>array_map(function($u){
         $r=$u['row']??$u['totals'];
         return array_intersect_key($u,array_flip(['eid','name','version']))+['totals'=>array_intersect_key($r,array_flip(['worked','deficit','approved']))];
     },$staff),'cutoff'=>$cutoff];
-    return compact('digest','staff','queue','devices','due','arrived','later','cutoff','audit');
+    $morning=readDigest($c,$d);
+    return compact('morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit');
 }

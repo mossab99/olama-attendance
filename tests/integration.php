@@ -28,7 +28,18 @@ try{
     $end=wp_date('H:i',time()+25200,new \DateTimeZone('Asia/Amman'));
     $c=['mode'=>'pilot','pilot'=>[$e],'scope'=>[],'balances'=>[$e=>['annual'=>14]],'late'=>10,'early'=>5,'window'=>90,'validity'=>365,'sites'=>['test'=>$site],
     'plans'=>[['from'=>'2020-01-01','to'=>'2099-12-31','days'=>range(0,6),'staff'=>[$e],'shifts'=>[[$start,$end,'test']]]]];
-    dispatch('publish',['settings'=>$c,'version'=>0,'reason'=>'fixture']);
+    $draft=$c;
+    $draft['sites']['school']=$site;
+    $draft['plans'][0]['from']='';
+    $save=dispatch('draft',['settings'=>$draft,'version'=>0]);
+    $saved=dispatch('settings',[]);
+    expect($saved['draft']['plans'][0]['from']===''&&config()['mode']==='off','incomplete draft isolated from live config');
+    expect($saved['draft']['sites']['school']['lng']===CAMPUS['lng'],'campus override');
+    blocked(fn()=>dispatch('draft',['settings'=>$draft,'version'=>0]),'stale draft rejected');
+    dispatch('publish',['settings'=>$c,'version'=>0,'revision'=>$save['revision'],'reason'=>'fixture']);
+    expect(dispatch('settings',[])['draft']===null,'published revision clears draft');
+    expect(day($c,$e,'2098-06-01')['deficit']===0,'future shift excludes deficit');
+
     $actor=2;
     $_COOKIE['__Host-oa']=bin2hex(random_bytes(32));
     $ref=put('browser',$e,$d,['uid'=>2,'status'=>'pending','code'=>'123456','expires'=>time()+3600,'digest'=>hash('sha256',$_COOKIE['__Host-oa'])]);
@@ -61,6 +72,8 @@ try{
     $ids=leaveRange($range,$e,'2024-05-02',['type'=>'leave','until'=>'2024-05-05','reason'=>'fixture','category'=>'annual']);
     expect(count($ids)===2,'weekend skipped');
     $actor=1;
+    $row=day($c,$e,$d);
+    expect($row['deficit']===0&&$row['running']>=0&&$row['worked']===0,'running and settled time separated');
     $report=dispatch('monitor',['day'=>$d]);
     expect($report['due']===1&&$report['arrived']===1,'monitor');
     $c['plans'][0]['shifts']=[['07:30','14:30','test']];
@@ -78,6 +91,15 @@ try{
     expect(day($c,$e,'2024-05-31')['required']===28800,'overnight');
     $c['plans'][0]['shifts']=[['06:00','08:00','test'],['13:00','16:00','test']];
     expect(day($c,$e,'2024-06-02')['required']===18000,'split shift');
+    expect(digestItems($c,'2024-06-02',[$e])===['missing'=>[$e]],'morning report excludes future split start');
+    expect(digestItems($c,'2024-06-02',[])===[],'empty report scope');
+    $v=config();
+    $next=$v;
+    $next['late']=30;
+    put('config','','2098-01-01',['settings'=>$next]);
+    expect(workPolicy(config(),'2097-12-31')['late']===10,'historical grace preserved');
+    expect(workPolicy(config(),'2098-01-01')['late']===30,'new grace effective on publication day');
+    expect(dispatch('export',['day'=>$d,'visible'=>[]])['staff']===[],'export respects empty filter');
     put('period',$e,'2024-04-01',['stage'=>'close']);
     blocked(fn()=>editable($e,$date),'period lock');
 }finally{$wpdb->query('ROLLBACK');}
