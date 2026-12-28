@@ -29,11 +29,11 @@ function digestItems($c,$d,$allowed){
         if($c['mode']==='pilot'&&!in_array($e,$c['pilot'],true))continue;
         $row=day($c,$e,$d);
         $slot=$row['slots'][0]??null;
-        if(!$slot||$slot['start']>$cutoff)continue;
+        if(!$slot||($slot['authorizedStart']??$slot['start'])>$cutoff)continue;
         $in=$slot['in']??0;
         if($row['leave'])$key='leave';
         elseif(!$in||$in>$cutoff)$key=isset($slot['morning'])?'boarding':'missing';
-        elseif($in>$slot['start']+$c['late']*60)$key='late';
+        elseif($in>($slot['authorizedStart']??$slot['start'])+$c['late']*60)$key='late';
         else $key='present';
         $items[$key][]=$e;
     }

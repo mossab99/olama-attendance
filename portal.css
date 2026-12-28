@@ -102,3 +102,10 @@
  #oa.wide header{font-size:15px}
  #oa .stafflink{font-size:12px;padding:8px}
 }
+
+#oa .rounds{display:flex;gap:6px;flex-wrap:wrap}
+#oa .rounds span{flex:auto;background:#e7f0ff;color:#0a429f;border-radius:9px;padding:7px;font-size:13px;text-align:center}
+#oa .urgent{display:block;color:#a33a05;background:#fff2d8;padding:8px;border-radius:9px}
+#oa dialog .days input[type=checkbox]{width:18px;min-height:18px;height:18px;accent-color:var(--blue)}
+#oa dialog input[type=file]{font-size:13px}
+#oa .people [hidden]{display:none}

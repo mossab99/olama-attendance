@@ -37,6 +37,7 @@ function validate($c){
     foreach($c['digest']??[] as $id){
         check(is_string($id)&&isset(roster()[$id])&&digestAllowed($c,roster()[$id]),'اختر مستلمين لديهم صلاحية متابعة الدوام');
     }
+    foreach($c['permissions']??[] as $v)check(is_int($v)&&$v>=0&&$v<=44640,'تحقق من حدود المغادرات');
     $seen=[];
     foreach($c['plans'] as $plan){
         $from=dateOK($plan['from']);$to=dateOK($plan['to']);check($from<=$to);
@@ -83,34 +84,29 @@ function trips($year,$dir){
     if(!isset($cache[$key])){
         $cache[$key]=[];
         foreach(\Olama_Transportation_Shared_Trips::list_for_context($year,$dir) as $t)
-            if($t['status']==='published')$cache[$key][$t['id']]=array_intersect_key($t,array_flip(['id','bus_id','bus_number','bus_trip_number','companion_user_id']));
+            if($t['status']==='published')$cache[$key][$t['id']]=array_intersect_key($t,array_flip(['id','bus_id','bus_number','bus_trip_number','companion_user_id','driver_user_id']));
     }
     return $cache[$key];
 }
 function assignments($d){
     $out=[];
     foreach(rows('trip',null,$d,$d) as $r)$out[$r['direction'].':'.$r['trip']]=$r;
-    return $out;
+    return array_filter($out,fn($a)=>empty($a['cancelled']));
 }
 function requests($e,$from=null,$to=null){
     $out=[];
-    foreach(rows(null,$e,$from,$to) as $r){
+    $list=array_merge(rows('request',$e,$from,$to),rows('decision',$e,$from,$to));
+    foreach($list as $r){
         if($r['kind']==='request')$out[$r['id']]=$r+['status'=>'pending'];
         if($r['kind']==='decision'&&isset($out[$r['ref']])){
+            $out[$r['ref']]['history'][]=$r;
+            if($r['status']==='recommended'){
+                $out[$r['ref']]['recommendation']=$r;
+                continue;
+            }
             $out[$r['ref']]['status']=$r['status'];
             $out[$r['ref']]['decision']=$r;
         }
-    }
-    return $out;
-}
-function balance($cfg,$e,$year){
-    $out=[];
-    foreach($cfg['balances'][$e]??[] as $type=>$n)$out[$type]=['opening'=>$n,'available'=>$n,'pending'=>0,'approved'=>0];
-    foreach(requests($e,"$year-01-01","$year-12-31") as $r){
-        if($r['type']!=='leave'||!in_array($r['status'],['pending','approved']))continue;
-        $k=$r['category'];
-        check(isset($out[$k]),'نوع إجازة غير متاح');
-        $out[$k][$r['status']]++;$out[$k]['available']--;
     }
     return $out;
 }
@@ -123,49 +119,100 @@ function day($c,$e,$d){
     if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
     $c=workPolicy($c,$d);
     $slots=schedule($c,$e,$d);
-    $conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
+    $partial='';$leaveClass='';$coverage=false;$conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
     foreach(assignments($d) as $a){
         if($a['employee']!==$e)continue;
         $dir=$a['direction'];$field=$dir==='morning'?'start':'finish';
         $i=$dir==='morning'?0:count($slots)-1;
-        if(!isset($slots[$i],trips($a['year'],$dir)[$a['trip']])){$conflict=true;continue;}
+        $coverage=true;
+        if(!isset($slots[$i])){$conflict=true;continue;}
+        if(($a['source']??'catalog')!=='manual'&&$d>=today()){
+            $catalog=trips($a['year'],$dir)[$a['trip']]??null;
+            if(!$catalog||$catalog['bus_id']!=$a['bus_id']||$catalog['bus_trip_number']!=$a['round'])$conflict=true;
+        }
         $slots[$i][$field]=at($d,$a['clock']);
-        $slots[$i][$dir]=['bus'=>$a['bus'],'trip'=>$a['trip'],'version'=>$a['id']];
+        $slots[$i][$dir]=['bus'=>$a['bus'],'trip'=>$a['trip'],'version'=>$a['id'],'window'=>$a['window']??$c['window'],'round'=>$a['round'],'replacement'=>!empty($a['prior'])];
     }
     foreach(rows('event',$e,$d,$d) as $r)$events[$r['key']]=$r['effective'];
     foreach(requests($e,$d,$d) as $r){
         if($r['status']==='pending')$pending++;
         if($r['status']!=='approved')continue;
         switch($r['type']){
-            case 'leave':$leave=true;break;
+            case 'leave':
+                $leave=($r['part']??'full')==='full';
+                $partial=$leave?'':$r['part'];
+                $leaveClass=$r['classification']??'paid';
+                if($coverage)$conflict=true;
+                break;
             case 'correction':$events[$r['key']]=$r['effective'];break;
             case 'permission':$permissions[$r['slot']]=$r;break;
             case 'overtime':$approved+=$r['minutes']*60;break;
         }
     }
+    $permissionStats=[];$segments=null;$stops=[];
     $running=$settled=$required=$worked=$late=$beyond=$early=$missing=$credit=0;
     $actions=[];
     foreach($slots as $i=>&$s){
+        if($leave||$partial){
+            $s['start']=$s['campusStart'];$s['finish']=$s['campusEnd'];
+            unset($s['morning'],$s['afternoon']);
+        }
+        if($partial){
+            if(count($slots)!==1)$conflict=true;
+            $half=intdiv($s['finish']-$s['start'],2);
+            $credit+=$half;$required+=$half;$settled+=$half;
+            if($partial==='first')$s['start']+=$half;
+            else $s['finish']-=$half;
+        }
         $a=$s['start'];$b=$s['finish'];
         if($b<=$a||($leave&&(isset($s['morning'])||isset($s['afternoon']))))$conflict=true;
         $required+=max(0,$b-$a);
         if($leave)continue;
         $in=$events["$i-in"]??null;$out=$events["$i-out"]??null;
         $s['in']=$in;$s['out']=$out;
+        $permission=$permissions[$i]??null;
+        $purpose=$permission['purpose']??'personal';
+        $boundaryCredit=0;
+        if($permission&&$purpose==='late'){
+            $boundaryCredit=$in?max(0,min($in,$permission['finish'])-$a):0;
+            $a=$permission['finish'];
+            $s['authorizedStart']=$a;
+        }
+        if($permission&&$purpose==='early'){
+            $boundaryCredit=$out?max(0,$b-max($out,$permission['start'])):0;
+            $b=$permission['start'];
+            $s['authorizedFinish']=$b;
+        }
+        $credit+=$boundaryCredit;
         $late+=$in?max(0,$in-$a):0;
         $beyond+=$in?max(0,$in-$a-$c['late']*60):0;
         $early+=$out?max(0,$b-$out-$c['early']*60):0;
         $steps=['in'=>[$a,isset($s['morning'])]];
         $away=0;$x=$y=null;
-        if(isset($permissions[$i])){
+        $authorized=$boundaryCredit;
+        if($permission&&!in_array($purpose,['late','early'])){
             $p=$permissions[$i];
             $steps['exit']=[$p['start'],false];$steps['return']=[$p['finish'],false];
             $x=$events["$i-exit"]??null;$y=$events["$i-return"]??null;
             if($x&&$y){
                 if($x>=$y||$x<$in||($out&&$y>$out))$conflict=true;
                 $away=max(0,$y-$x);
-                $credit+=max(0,min($y,$p['finish'])-max($x,$p['start']));
+                $authorized=max(0,min($y,$p['finish'])-max($x,$p['start']));
+                $credit+=$authorized;
             }
+        }
+        if($permission){
+            $actual=match($purpose){
+                'late'=>$in?max(0,$in-$s['start']):0,
+                'early'=>$out?max(0,$s['finish']-$out):0,
+                default=>$away
+            };
+            $permissionStats[]=['purpose'=>$purpose,'allowed'=>$permission['finish']-$permission['start'],
+                'actual'=>$actual,'credited'=>$authorized,'excess'=>max(0,$actual-$authorized)];
+        }
+        if(isset($s['morning'])||isset($s['afternoon'])){
+            $stops=confirmedStops($e,$d,$s);
+            $segments=escortSegments($s,$stops,$away);
         }
         $steps['out']=[$b,isset($s['afternoon'])];
         if($in&&$out){
@@ -175,7 +222,7 @@ function day($c,$e,$d){
         if($in&&!$out&&time()<$b){
             $running+=max(0,($x&&!$y?$x:time())-$in-$away);
         }
-        if($out||time()>=$b)$settled+=max(0,$b-$a);
+        if($out||time()>=$b)$settled+=max(0,$s['finish']-$s['start']);
         foreach($steps as $key=>[$due,$bus]){
             $id="$i-$key";
             if(isset($events[$id]))continue;
@@ -185,7 +232,7 @@ function day($c,$e,$d){
             if($key==='out'&&isset($events["$i-exit"])&&!isset($events["$i-return"]))continue;
             if(in_array($key,['exit','return'])&&(!$in||$out||($key==='return'&&!isset($events["$i-exit"]))))continue;
             if($key==='exit'&&isset($events["$i-return"]))continue;
-            $window=$c['window']*60;
+            $window=($bus?$s[$key==='in'?'morning':'afternoon']['window']:$c['window'])*60;
             if(time()>=$due-$window&&time()<=$due+$window)
                 $actions[]=['key'=>$id,'due'=>$due,'gps'=>!$bus,'site'=>$s['site']];
         }
@@ -200,5 +247,5 @@ function day($c,$e,$d){
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    return compact('running','d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    return compact('permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
 }

@@ -91,16 +91,6 @@ function punch($op,$c,$e,$p){
     put('result',$e,$d,compact('ref','outcome'));
     return compact('outcome','ref');
 }
-function leaveRange($c,$e,$d,$p){
-    $end=dateOK($p['until']??$d);
-    check($d<=$end&&strtotime($end)-strtotime($d)<=366*86400);
-    $ids=[];
-    for($date=$d;$date<=$end;$date=date('Y-m-d',strtotime("$date +1 day"))){
-        if(schedule($c,$e,$date))$ids[]=submit($c,$e,$date,$p);
-    }
-    check($ids,'لا توجد أيام عمل ضمن هذه الفترة');
-    return $ids;
-}
 function submit($c,$e,$d,$p){
     editable($e,$d);
     $type=$p['type'];$reason=note($p);
@@ -115,15 +105,27 @@ function submit($c,$e,$d,$p){
         if($r['type']===$type&&$type!=='correction')check(false,'طلب مكرر',409);
     }
     switch($type){
-        case 'leave':
-            $category=sanitize_text_field($p['category']);
-            check(!$day['events']&&empty($s['morning'])&&empty($s['afternoon']),'تعارض مع تكليف أو تسجيل');
-            check((balance($c,$e,substr($d,0,4))[$category]['available']??0)>0,'الرصيد غير كاف');
-            $data+=compact('category');break;
         case 'permission':
             $start=at($d,$p['start']);$finish=at($d,$p['finish']);
             check($start>=$s['start']&&$finish>$start&&$finish<=$s['finish']);
-            $data+=compact('start','finish','slot');break;
+            $purpose=$p['purpose']??'personal';
+            check(in_array($purpose,['personal','medical','official','late','early','outside'],true));
+            check($purpose!=='late'||($start===$s['start']&&!isset($s['morning'])),'ابدأ إذن التأخر من بداية الدوام المدرسي');
+            check($purpose!=='early'||($finish===$s['finish']&&!isset($s['afternoon'])),'ينتهي الإذن في نهاية الدوام المدرسي');
+            $rules=$c['permissions']??[];
+            $duration=($finish-$start)/60;
+            $month=substr($d,0,7);
+            $count=1;$sum=$duration;
+            foreach(requests($e,$month.'-01',date('Y-m-t',strtotime($d))) as $other){
+                if($other['type']==='permission'&&in_array($other['status'],['pending','approved'])){
+                    $count++;$sum+=($other['finish']-$other['start'])/60;
+                }
+            }
+            foreach(['minutes'=>$duration,'total'=>$sum,'count'=>$count] as $k=>$value)
+                check(empty($rules[$k])||$value<=$rules[$k],'تجاوز حد المغادرات المسموح');
+            if(isset($rules['retro']))check($start>=time()-$rules['retro']*86400,'انتهت مهلة المغادرة');
+            if(!empty($rules['lead']))check($start>=time()+60*$rules['lead'],'يلزم تقديم الطلب مسبقاً');
+            $data+=compact('start','finish','slot','purpose');break;
         case 'correction':
             $key=$slot.'-'.$p['movement'];
             check(in_array($p['movement'],['in','out','exit','return'],true));
@@ -145,16 +147,43 @@ function submit($c,$e,$d,$p){
 }
 function decision($c,$e,$p){
     $ref=(int)$p['ref'];$r=requests($e)[$ref]??null;check($r);
+    if(($p['range']??'')==='all'&&!empty($r['batch'])){
+        $ids=[];
+        foreach(requests($e,$r['from'],$r['until']) as $other){
+            if(($other['batch']??null)!==$r['batch']||$other['status']!==$r['status'])continue;
+            if(isset($other['recommendation'])!==isset($r['recommendation']))continue;
+            $ids[]=decision($c,$e,array_replace($p,['ref'=>$other['id'],'range'=>'one']));
+        }
+        return $ids;
+    }
     $d=$r['day'];editable($e,$d);
     $status=$p['status'];$reason=note($p);
+    if($r['type']==='overtime'&&$status==='cancelled'){
+        foreach(rows('adjust',$e) as $entry)check(($entry['overtime']??0)!==$ref,'مرتبط برصيد تعويضي',409);
+    }
     if($status==='withdrawn')allow($r['actor']==get_current_user_id()&&$r['status']==='pending');
     else{
         independent($e,$r);
-        allow(can(reviewCap($r['type'])));
+        if($r['type']==='leave'){
+            if($status==='recommended'){
+                allow(can('review')&&!empty($r['recommend'])&&empty($r['recommendation'])&&$r['status']==='pending');
+                return put('decision',$e,$d,compact('ref','status','reason'));
+            }
+            allow(can('leave')||delegated($c,$e,$r));
+            if($status==='approved'){
+                check(empty($r['recommend'])||isset($r['recommendation']),'تحتاج الإجازة توصية أولاً');
+                allow(($r['recommendation']['actor']??0)!=get_current_user_id());
+                check(!rows('event',$e,$d,$d),'توجد حركة مسجلة',409);
+                if(!empty($r['evidence'])){
+                    global $wpdb;
+                    check($wpdb->get_var($wpdb->prepare('SELECT id FROM '.table().'_evidence WHERE id=%d AND expires>%d',$r['evidence'],time())),'انتهت صلاحية الوثيقة');
+                }
+            }
+        }else allow(can(reviewCap($r['type'])));
         check(($r['status']==='pending'&&in_array($status,['approved','rejected'],true))||($r['status']==='approved'&&$status==='cancelled'),'تم اتخاذ القرار مسبقاً',409);
     }
     $id=put('decision',$e,$d,compact('ref','status','reason'));
-    if($status==='approved'){
+    if($status==='approved'&&$r['type']!=='leave'){
         $day=day($c,$e,$d);
         check(!$day['conflict']&&$day['slots'],'تعارض مع جدول الدوام',409);
     }
@@ -168,7 +197,7 @@ function notices($e,$d){
         $text=match($r['kind']){
             'browser'=>'المتصفح',
             'decision'=>'قرار الطلب #'.$r['ref'],
-            'trip'=>'تعديل تكليف الجولة · '.$r['clock'],
+            'trip'=>!empty($r['cancelled'])?'إلغاء تكليف الجولة':'تعديل تكليف الجولة · '.$r['clock'],
             'notice'=>$r['text'],
             'result'=>in_array($r['outcome'],['inside','escort'])?'':'تعذر التسجيل · يمكنك تقديم طلب تصحيح',
             default=>''
@@ -195,20 +224,13 @@ function dispatch($op,$p){
     $self=actor();
     $me=(string)($self->employee_id??'');
     $d=dateOK($p['day']??today());
-    if($op==='trips'){
-        allow(can('transport'));
-        $choices=[];
-        foreach(calendarInfo() as $year){
-            if($year['start']>$d||$year['end']<$d)continue;
-            foreach(['morning','afternoon'] as $direction){
-                foreach(trips($year['id'],$direction) as $t){
-                    $choices[]=['year'=>$year['id'],'direction'=>$direction,'trip'=>$t['id'],
-                        'bus'=>$t['bus_number']??$t['bus_id'],'round'=>$t['bus_trip_number']];
-                }
-            }
-        }
-        return $choices;
+    if($op==='ledger'){
+        $target=$p['employee']??$me;
+        allow(is_string($target)&&$target!==''&&($target===$me?can('self'):(can('leave')&&scope($c,$target)&&isset(roster()[$target]))));
+        return ledger($c,$target,$d);
     }
+    if($op==='rounds')return transportMonth($c,$d);
+    if($op==='trips')return transportCatalog($c,$d);
     if(in_array($op,['settings','publish','draft'],true)){
         allow(can('configure')&&can('manage_sites')&&can('manage_schedules'));
         $live=last(rows('config'));
@@ -231,6 +253,7 @@ function dispatch($op,$p){
             return ['revision'=>put('draft','admin:'.$uid,today(),['settings'=>$settings,'base'=>$version])];
         }
         validate($settings);
+        validateLeave($settings);
         return put('config','',today(),compact('settings')+['reason'=>note($p)]);
     }
     if($op==='monitor'||$op==='export')return monitor($c,$d,$p,$op==='export');
@@ -254,8 +277,11 @@ function dispatch($op,$p){
     $e=$p['employee']??$me;
     allow(is_string($e)&&$e!==''&&($e===$me||isset(roster()[$e])));
     if($e===$me)allow(can('self'));
-    else allow(scope($c,$e)&&in_array($op,['period','trip','browser','decide','request'],true));
+    else allow(scope($c,$e)&&in_array($op,['period','trip','browser','decide','request','adjust','evidence','milestone'],true));
     switch($op){
+        case 'milestone':return milestone($c,$e,$d,$p);
+        case 'adjust':return adjustLeave($c,$e,$d,$p);
+        case 'evidence':return evidence($e,$p);
         case 'enroll':return enroll($c,$e);
         case 'browser':return browserDecision($e,$p);
         case 'begin':case 'verify':return punch($op,$c,$e,$p);

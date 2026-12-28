@@ -7,7 +7,7 @@ function check($ok,$msg='بيانات غير صالحة',$code=400){
     if(!$ok) throw new Fault($msg,$code);
 }
 // Olama School owns the similarly named olama_attendance student table.
-const SCHEMA_VERSION='2';
+const SCHEMA_VERSION='3';
 function table(){global $wpdb;return $wpdb->prefix.'olama_staff_attendance_events';}
 function install(){
     global $wpdb;
@@ -35,6 +35,15 @@ function installSchema(){
  KEY subject (employee,day,kind),
  KEY stream (kind,day,id)
 ) ENGINE=InnoDB ".$wpdb->get_charset_collate().";");
+    dbDelta("CREATE TABLE {$t}_evidence (
+ id bigint unsigned NOT NULL AUTO_INCREMENT,
+ expires bigint unsigned NOT NULL,
+ mime varchar(32) NOT NULL,
+ body longtext NOT NULL,
+ PRIMARY KEY  (id),
+ KEY expires (expires)
+) ENGINE=InnoDB ".$wpdb->get_charset_collate().";");
+    if($wpdb->last_error)return;
     $result=$wpdb->query("INSERT IGNORE INTO $t
         (id, kind, employee, day, actor, stamp, payload)
         VALUES (1,'mutex','','2000-01-01',0,0,'{}')");

@@ -6,28 +6,6 @@ function monthDays($d){
     for($i=1;$i<=date('t',strtotime($d));$i++)$out[]=substr($d,0,8).sprintf('%02d',$i);
     return $out;
 }
-function assign($c,$e,$d,$p){
-    allow(can('transport')&&$e!==(string)(\Olama_Employees_Employee_Directory::get(get_current_user_id())->employee_id??''));
-    editable($e,$d);
-    $direction=$p['direction'];$year=(int)$p['year'];$trip=(int)$p['trip'];$clock=$p['clock'];
-    check(in_array($direction,['morning','afternoon'],true)&&$d>=today());
-    $t=trips($year,$direction)[$trip]??null;check($t,'الجولة غير منشورة');
-    $bus=$t['bus_number']??$t['bus_id'];$reason=note($p);
-    $all=assignments($d);
-    $prior=$all[$direction.':'.$trip]['employee']??'';
-    $endpoint=$direction==='morning'?'0-in':'0-out';
-    foreach(array_unique(array_filter([$e,$prior])) as $person){
-        allow(scope($c,$person));
-        editable($person,$d);
-        $day=day($c,$person,$d);
-        check(count($day['slots'])===1&&!$day['leave']&&!isset($day['events'][$endpoint]),'تعارض مع الدوام أو إجازة أو تسجيل');
-    }
-    foreach($all as $a)check($a['direction']!==$direction||$a['employee']!==$e||$a['trip']===$trip,'تغطية مكررة');
-    $s=day($c,$e,$d)['slots'][0];
-    check($direction==='morning'?at($d,$clock)<=$s['start']:at($d,$clock)>=$s['finish']);
-    if($prior!==''&&$prior!==$e)put('notice',$prior,$d,['text'=>'تم نقل تكليف الجولة إلى موظف آخر']);
-    return put('trip',$e,$d,compact('direction','year','trip','clock','bus','reason','prior')+['round'=>$t['bus_trip_number'],'bus_id'=>$t['bus_id']]);
-}
 function closePeriod($c,$e,$d,$p){
     $stage=$p['stage'];$reason=note($p);
     $old=period($e,$d);
@@ -62,8 +40,12 @@ function monitor($c,$d,$p,$export){
         $period=period($e,$d);$stage=$period['stage']??'open';
         if(!$export&&can('manage_browsers'))foreach(browsers($e) as $b)
             $devices[]=$person+array_intersect_key($b,array_flip(['ref','stamp','expires','status']));
-        if(!$export)foreach(requests($e,$d,$d) as $r)
-            if(can(reviewCap($r['type'])))$queue[]=$person+$r;
+        if(!$export&&(can('leave')||can('review')||can('overtime')))foreach(requests($e) as $r)
+            if(($r['day']===$d||$r['status']==='pending')&&reviewable($c,$e,$r)){
+                if($r['type']==='leave')$r['mayDecide']=can('leave')||delegated($c,$e,$r);
+                if($r['type']==='leave'&&!can('leave'))unset($r['evidence'],$r['reason'],$r['history'],$r['decision'],$r['recommendation']['reason']);
+                $queue[]=$person+$r;
+            }
         if(!$export&&can('audit'))foreach(rows(null,$e,$d,$d) as $r)
             $audit[]=$person+array_intersect_key($r,array_flip(['kind','actor','stamp','id','status','outcome','ref']));
         if(!$view){
@@ -78,11 +60,11 @@ function monitor($c,$d,$p,$export){
         if($row['leave'])$digest['leave'][]=$person['name'];
         $first=true;
         if(!$row['leave'])foreach($row['slots'] as $s){
-            if($s['start']>$cutoff)continue;
+            if(($s['authorizedStart']??$s['start'])>$cutoff)continue;
             $ok=!empty($s['in'])&&$s['in']<=$cutoff;
             if($first&&!$ok)$digest['missing'][]=$person['name'];
             if(!$ok&&isset($s['morning']))$digest['boarding'][]=$person['name'];
-            if($ok&&$s['in']>$s['start']+$policy['late']*60)$digest['late'][]=$person['name'];
+            if($ok&&$s['in']>($s['authorizedStart']??$s['start'])+$policy['late']*60)$digest['late'][]=$person['name'];
             if($first){$due++;$arrived+=(int)$ok;$first=false;}
             elseif(!$ok)$later++;
         }
@@ -95,6 +77,12 @@ function monitor($c,$d,$p,$export){
         $r=$u['row']??$u['totals'];
         return array_intersect_key($u,array_flip(['eid','name','version']))+['totals'=>array_intersect_key($r,array_flip(['worked','deficit','approved']))];
     },$staff),'cutoff'=>$cutoff];
+    $board=dispatchBoard($c,$d);
+    $accounts=[];
+    if(can('leave'))foreach(roster() as $person){
+        if(scope($c,$person['eid'])&&(!$p||empty($p['employee'])||$p['employee']===$person['eid']))
+            $accounts[]=$person+['balance'=>balance($c,$person['eid'],substr($d,0,4))];
+    }
     $morning=readDigest($c,$d);
-    return compact('morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit');
+    return compact('board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit');
 }

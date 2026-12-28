@@ -3,12 +3,12 @@ namespace Olama\Attendance;
 if(PHP_SAPI!=='cli'||!defined('OA_ISOLATED_TEST')||DB_NAME!=='oatest')exit;
 class FixtureDirectory {
     static function available(){return true;}
-    static function active_users(){return [2=>(object)['ID'=>2,'employee_id'=>'001','display_name'=>'موظف تجريبي']];}
+    static function active_users(){return [2=>(object)['ID'=>2,'employee_id'=>'001','display_name'=>'موظف تجريبي'],3=>(object)['ID'=>3,'employee_id'=>'002','display_name'=>'بديل تجريبي']];}
     static function get($id){return self::active_users()[$id]??null;}
 }
 class_alias(FixtureDirectory::class,'Olama_Employees_Employee_Directory');
 function get_current_user_id(){return $GLOBALS['actor'];}
-function current_user_can($cap){return get_current_user_id()===1;}
+function current_user_can($cap){return in_array(get_current_user_id(),[1,4],true);}
 function olama_users_can($cap){return $cap==='olama_attendance_self';}
 function expect($cond,$test){if(!$cond)throw new \Exception($test);echo "PASS $test\n";}
 function blocked($fn,$test){
@@ -93,6 +93,7 @@ try{
     expect(day($c,$e,'2024-06-02')['required']===18000,'split shift');
     expect(digestItems($c,'2024-06-02',[$e])===['missing'=>[$e]],'morning report excludes future split start');
     expect(digestItems($c,'2024-06-02',[])===[],'empty report scope');
+    require __DIR__.'/workflows.php';
     $v=config();
     $next=$v;
     $next['late']=30;
