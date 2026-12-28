@@ -237,7 +237,7 @@ function dispatch($op,$p){
         $version=$live['id']??0;
         $draft=last(rows('draft','admin:'.$uid));
         if(($draft['base']??null)!=$version||!$draft)$draft=[];
-        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>array_values(roster()),
+        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>settingsStaff(),
             'version'=>$version,'published'=>$live['stamp']??null,'author'=>$live['actor']??null,
             'draft'=>$draft['settings']??null,'revision'=>$draft['id']??0];
         check(($p['version']??null)==(last(rows('config'))['id']??0),'تغيّرت الإعدادات',409);

@@ -33,10 +33,7 @@ function validate($c){
     foreach(array_merge([$c['pilot']],array_values($c['scope'])) as $ids)
         foreach($ids as $e)check(is_string($e)&&isset(roster()[$e]),'رقم الموظف غير صحيح');
     foreach($c['balances'] as $types) foreach($types as $n)check(is_int($n)&&$n>=0);
-    check(is_array($c['digest']??[]));
-    foreach($c['digest']??[] as $id){
-        check(is_string($id)&&isset(roster()[$id])&&digestAllowed($c,roster()[$id]),'اختر مستلمين لديهم صلاحية متابعة الدوام');
-    }
+    validateRecipients($c);
     foreach($c['permissions']??[] as $v)check(is_int($v)&&$v>=0&&$v<=44640,'تحقق من حدود المغادرات');
     $seen=[];
     foreach($c['plans'] as $plan){

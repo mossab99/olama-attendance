@@ -190,8 +190,50 @@ function initModel(){
 function selectField(label,name,options,value){
  return '<label>'+label+'<select name="'+name+'">'+options.map(([k,v])=>'<option value="'+esc(k)+'" '+(String(value)===String(k)?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 }
-function people(ids){
- return '<div class="line"><input type="search" id="personSearch" placeholder="ابحث بالاسم أو الرقم">'+button('تحديد الظاهر','all')+button('إلغاء التحديد','none')+'</div><div class="people">'+settings.staff.map(u=>'<label><input type="checkbox" name="member" value="'+esc(u.eid)+'" '+(ids.includes(u.eid)?'checked':'')+'>'+esc(u.name)+' <small>'+esc(u.eid)+'</small></label>').join('')+'</div>';
+function recipientGroups(){
+ const selected=model.digest||[];
+ const roster=new Map(settings.staff.map(u=>[u.eid,u]));
+ const eligible=[],missing=[],unscoped=[],invalid=[];
+ for(const u of settings.staff){
+  if(u.digestAccess==='admin')eligible.push(u);
+  else if(u.digestAccess!=='view')missing.push(u);
+  else if(!(model.scope[u.uid]||[]).some(id=>roster.has(id)))unscoped.push(u);
+  else eligible.push(u);
+ }
+ for(const id of selected){
+  const person=roster.get(id);
+  if(!eligible.includes(person))invalid.push({id,name:person?.name||'موظف',reason:!person?'حساب غير نشط أو غير مرتبط':missing.includes(person)?'صلاحية متابعة الدوام غير متاحة':'حدّد نطاق المتابعة في الخطوة 5'});
+ }
+ return {eligible,missing,unscoped,invalid};
+}
+function recipientWarning(invalid){
+ if(!invalid.length)return '';
+ return '<div role="alert" class="urgent" tabindex="-1"><b>تعذّر اعتماد المستلمين التاليين</b><ul>'+
+ invalid.map(u=>'<li>'+esc(u.name)+' ('+esc(u.id)+') — '+u.reason+'</li>').join('')+
+ '</ul>امنح صلاحية متابعة الدوام في Olama Users، ثم حدّث الصلاحيات. يمكنك أيضاً إزالة غير المؤهلين من التقرير فقط.</div>';
+}
+function recipientPanel(){
+ const {eligible,missing,unscoped,invalid}=recipientGroups();
+ const list=(title,users)=>users.length?'<details><summary>'+title+' ('+users.length+')</summary><ul>'+users.map(u=>'<li>'+esc(u.name)+' ('+esc(u.eid)+')</li>').join('')+'</ul></details>':'';
+ return '<p>يُعرض تقرير الساعة 08:00 بتوقيت عمّان للمستلمين المحددين داخل المنصة. اترك القائمة فارغة لإيقافه.</p>'+
+ recipientWarning(invalid)+button('تحديث الصلاحيات','refreshRecipients')+
+ (invalid.length?button('إزالة غير المؤهلين من التقرير','removeRecipients'):'')+
+ '<h3>المستلمون المؤهلون ('+eligible.length+')</h3>'+
+ (eligible.length?people(model.digest||[],eligible):'<p>لا يوجد مستلمون مؤهلون حالياً.</p>')+
+ list('بلا صلاحية متابعة الدوام في Olama Users',missing)+list('بلا نطاق متابعة في الخطوة 5',unscoped);
+}
+function recipientReview(){
+ const {eligible,invalid}=recipientGroups();
+ const names=eligible.filter(u=>model.digest?.includes(u.eid)).map(u=>esc(u.name)+' ('+esc(u.eid)+')');
+ return '<p>مستلمو التقرير الصباحي · '+names.length+'</p><p>'+names.join('، ')+'</p>'+
+ recipientWarning(invalid)+(invalid.length?button('مراجعة المستلمين','panel',6):'');
+}
+async function refreshRecipients(){
+ const fresh=await api('settings');
+ settings.staff=fresh.staff;
+}
+function people(ids,staff=settings.staff){
+ return '<div class="line"><input type="search" id="personSearch" placeholder="ابحث بالاسم أو الرقم">'+button('تحديد الظاهر','all')+button('إلغاء التحديد','none')+'</div><div class="people">'+staff.map(u=>'<label><input type="checkbox" name="member" value="'+esc(u.eid)+'" '+(ids.includes(u.eid)?'checked':'')+'>'+esc(u.name)+' <small>'+esc(u.eid)+'</small></label>').join('')+'</div>';
 }
 function fields(){
  const c=model,p=c.plans[selectedPlan],site=c.sites.school;
@@ -207,8 +249,8 @@ function fields(){
  case 3:return '<p>اختر موظفين لهم جدول عمل. يسري الاختيار في وضع التجربة فقط.</p>'+people(c.pilot);
  case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في Olama Users.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return policyEditor(c);
- case 6:return '<p>حدد مستلمي التقرير داخل المنصة الساعة 08:00 بتوقيت عمّان. يجب منح صلاحية المتابعة وتحديد النطاق لكل مستلم. اترك القائمة فارغة لإيقاف التقارير.</p>'+people(c.digest||[]);
- case 7:return '<p>مستلمو التقرير الصباحي · '+(c.digest||[]).length+'</p><h3>'+modes[c.mode]+'</h3><p>نطاق المدرسة '+esc(site.radius)+' م · الدقة '+esc(site.accuracy)+' م · المشاركون في التجربة '+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||'جدول')+' · '+x.staff.length+' موظف</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
+ case 6:return recipientPanel();
+ case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>نطاق المدرسة '+esc(site.radius)+' م · الدقة '+esc(site.accuracy)+' م · المشاركون في التجربة '+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||'جدول')+' · '+x.staff.length+' موظف</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
 function collect(){
@@ -219,7 +261,11 @@ function collect(){
  if(panel===1)Object.assign(p,{name:data.get('title'),priority:number('priority'),from:data.get('from'),to:data.get('to'),days:data.getAll('weekday').map(Number),staff:data.getAll('member'),shifts:data.getAll('start').map((a,i)=>[a,data.getAll('finish')[i],p.shifts[i]?.[2]||'school'])});
  if(panel===2)for(const k of ['late','early','window','validity'])c[k]=number(k);
  if(panel===2)c.permissions=Object.fromEntries(Object.keys(permissionFields).filter(k=>data.get(k)!=='').map(k=>[k,number(k)]));
- if(panel===6)c.digest=data.getAll('member');
+ if(panel===6){
+  // Keep stale selections until the administrator explicitly removes them.
+  const stale=recipientGroups().invalid.map(u=>u.id);
+  c.digest=[...new Set([...data.getAll('member'),...stale])];
+ }
  if(panel===3)c.pilot=data.getAll('member');
  if(panel===4&&scopeUser)c.scope[scopeUser]=data.getAll('member');
  if(panel===5&&balanceUser)collectPolicies(c,data);
@@ -370,6 +416,13 @@ root.onclick=ev=>{
  case 'correct':return request('correction',e);
  case 'decision':case 'browser':return sheet(L(status),b.dataset.op==='browser'&&status==='approved'?input('رمز المطابقة على الهاتف','code'):value.endsWith('|range')?selectField('نطاق القرار','range',[['one','اليوم المحدد فقط'],['all','كل الأيام بنفس الحالة في الطلب']],'one'):'',data=>api(b.dataset.op==='browser'?'browser':'decide',{employee:e,ref,status,...data}));
  case 'period':return sheet(L(ref)+' · '+date.slice(0,7),'',data=>api('period',{employee:e,day:date,stage:ref,...data}));
+ case 'refreshRecipients':collect();await refreshRecipients();redraw();return;
+ case 'removeRecipients':{
+   collect();
+   const allowed=new Set(recipientGroups().eligible.map(u=>u.eid));
+   model.digest=model.digest.filter(id=>allowed.has(id));
+   redraw();return;
+ }
  case 'panel':collect();panel=Number(value);redraw();return;
  case 'all':case 'none':
    root.querySelectorAll('.people label:not([hidden]) input').forEach(el=>el.checked=b.dataset.op==='all');return;
@@ -394,6 +447,12 @@ root.onclick=ev=>{
    settings.revision=r.revision;root.querySelector('#feedback').textContent='تم حفظ المسودة دون تغيير الدوام المنشور';return;
  }
  case 'publish':{
+   if(model.digest?.length){
+     await refreshRecipients();
+     if(recipientGroups().invalid.length){
+       panel=6;redraw();root.querySelector('[role="alert"]').focus();return;
+     }
+   }
    const error=validateModel();
    if(error){panel=error[0];redraw();const msg=root.querySelector('#feedback');msg.textContent=error[1];msg.scrollIntoView({block:'center'});return;}
    return sheet('تأكيد النشر · '+modes[model.mode],'<p>سيتم تطبيق '+model.plans.length+' جدول فوراً.</p>',data=>api('publish',{version:settings.version,revision:settings.revision||0,settings:model,...data}));

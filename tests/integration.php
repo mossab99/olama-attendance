@@ -8,6 +8,7 @@ class FixtureDirectory {
 }
 class_alias(FixtureDirectory::class,'Olama_Employees_Employee_Directory');
 function get_current_user_id(){return $GLOBALS['actor'];}
+function user_can($uid,$cap){return in_array($cap,$GLOBALS['oa_test_caps'][$uid]??[],true);}
 function current_user_can($cap){return in_array(get_current_user_id(),[1,4],true);}
 function olama_users_can($cap){return $cap==='olama_attendance_self';}
 function expect($cond,$test){if(!$cond)throw new \Exception($test);echo "PASS $test\n";}
@@ -28,6 +29,19 @@ try{
     $end=wp_date('H:i',time()+25200,new \DateTimeZone('Asia/Amman'));
     $c=['mode'=>'pilot','pilot'=>[$e],'scope'=>[],'balances'=>[$e=>['annual'=>14]],'late'=>10,'early'=>5,'window'=>90,'validity'=>365,'sites'=>['test'=>$site],
     'plans'=>[['from'=>'2020-01-01','to'=>'2099-12-31','days'=>range(0,6),'staff'=>[$e],'shifts'=>[[$start,$end,'test']]]]];
+    $GLOBALS['oa_test_caps']=[2=>['olama_attendance_view'],3=>['manage_options']];
+    $digestConfig=array_replace($c,['digest'=>['001','002'],'scope'=>[2=>['002']]]);
+    validateRecipients($digestConfig);
+    expect(digestAllowed($digestConfig,roster()['001'])&&digestAllowed($digestConfig,roster()['002']),'scoped reviewer and admin eligible');
+    blocked(fn()=>validateRecipients(array_replace($digestConfig,['scope'=>[]])),'reviewer without scope denied');
+    $GLOBALS['oa_test_caps']=[];
+    try{
+        validateRecipients($digestConfig);
+        expect(false,'revoked recipients denied');
+    }catch(Fault $error){
+        expect(str_contains($error->getMessage(),'موظف تجريبي')&&str_contains($error->getMessage(),'بديل تجريبي'),'all denied recipients named');
+    }
+    expect(!digestAllowed($digestConfig,roster()['001']),'revocation checked at delivery');
     $draft=$c;
     $draft['sites']['school']=$site;
     $draft['plans'][0]['from']='';

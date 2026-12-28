@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.0
+# Olama Attendance 0.3.1
 
 This is a pilot build. Recording defaults to off. It has no payroll, hardware, background location tracking or external message delivery.
 
@@ -23,7 +23,7 @@ Select participants in التجربة المحدودة and set pilot mode only a
 - Each plan contains from, to, days (Sunday 0), staff, priority and shifts. Example split day `"shifts":[["06:00","08:00","school"],["13:00","16:00","school"]]`. Use a higher priority dated plan with empty shifts for a holiday or different hours for Ramadan. Define plans for teachers, administration, registration, cleaning, drivers, security and part-time groups using their actual employee IDs. Confirm scope manually.
 - Choose the start date and employee in the monitor, then select a published trip, enter the personal endpoint, reason, tolerance, end date and weekdays. Use استبدال اليوم on the dispatch board for a one-day substitute. This does not update Transportation. Verify the morning and afternoon separately.
 - Review browser codes in person. Approval replaces any existing approval. Revoke a lost browser immediately. Separate the operator from the subject. For a supervised fallback, submit a correction with the observed time and have an independent authorized reviewer decide it.
-- Use the monitor date and search field, open the employee month, and resolve pending or missing records. Prepare a completed employee month, obtain independent approval, then close. Reopen with a reason before editing. CSV covers the scoped date or approved monthly totals. The 08:00 preview is manual. Use التقرير الصباحي to opt in active staff reviewers to a private 08:00 Asia/Amman report. Keep the recipient list empty to disable it. WP-Cron must run regularly. A delayed run evaluates the current day at the cutoff. The report appears under the corresponding monitor date. Access is rechecked on read. No external messages are sent.
+- Use the monitor date and search field, open the employee month, and resolve pending or missing records. Prepare a completed employee month, obtain independent approval, then close. Reopen with a reason before editing. CSV covers the scoped date or approved monthly totals. The 08:00 preview is manual. Use التقرير الصباحي to opt in active staff reviewers to a private 08:00 Asia/Amman report. Section 7 lists active administrators and reviewers with attendance view access and an active employee in their section 5 scope. Refresh permissions after role changes. Resolve named warnings or explicitly remove stale recipients before publishing. Keep the recipient list empty to disable it. WP-Cron must run regularly. A delayed run evaluates the current day at the cutoff. The report appears under the corresponding monitor date. Access is rechecked on read. No external messages are sent.
 
 ## Leave and permissions
 

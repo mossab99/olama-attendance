@@ -15,10 +15,38 @@ function syncDigest(){
 }
 register_deactivation_hook(__DIR__.'/olama-attendance.php',function(){wp_clear_scheduled_hook(DIGEST_JOB);});
 
+function digestAccess($person){
+    if(user_can($person['uid'],'manage_options'))return 'admin';
+    return user_can($person['uid'],'olama_attendance_view')?'view':'none';
+}
+function settingsStaff(){
+    $people=array_values(roster());
+    if(function_exists('cache_users'))cache_users(array_column($people,'uid'));
+    foreach($people as &$person)$person['digestAccess']=digestAccess($person);
+    return $people;
+}
+function digestProblem($cfg,$person){
+    $access=digestAccess($person);
+    if($access==='admin')return '';
+    if($access==='none')return 'صلاحية متابعة الدوام غير متاحة';
+    foreach($cfg['scope'][$person['uid']]??[] as $eid){
+        if(isset(roster()[$eid]))return '';
+    }
+    return 'لم يُحدّد نطاق المتابعة في الخطوة 5';
+}
+function validateRecipients($cfg){
+    check(is_array($cfg['digest']??[]));
+    $problems=[];
+    foreach($cfg['digest']??[] as $eid){
+        check(is_string($eid));
+        $person=roster()[$eid]??null;
+        $problem=$person?digestProblem($cfg,$person):'الحساب غير نشط أو غير مرتبط';
+        if($problem)$problems[]=(($person['name']??'موظف').' ('.$eid.') — '.$problem);
+    }
+    check(!$problems,'راجع مستلمي التقرير الصباحي في الخطوة 7. '.implode('، ',$problems));
+}
 function digestAllowed($cfg,$person){
-    $uid=$person['uid'];
-    return in_array($person['eid'],$cfg['digest']??[],true)
-        && (user_can($uid,'manage_options')||user_can($uid,'olama_attendance_view'));
+    return in_array($person['eid'],$cfg['digest']??[],true)&&digestProblem($cfg,$person)==='';
 }
 
 // Store identifiers only. Resolve current names and scope on each read.
