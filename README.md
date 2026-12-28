@@ -1,4 +1,6 @@
-# Olama Attendance 0.3.2
+# Olama Attendance 0.3.3
+
+The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
 This is a pilot build. Recording defaults to off. It has no payroll, hardware, background location tracking or external message delivery.
 

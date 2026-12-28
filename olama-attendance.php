@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.3.2
+ * Version: 0.3.3
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -56,7 +56,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.2',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.3',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
@@ -64,8 +64,8 @@ add_action('admin_menu',function(){
 });
 function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
-    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.3.1');
-    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.3.1',true);
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.3.3');
+    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.3.3',true);
     wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
     echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
 }
