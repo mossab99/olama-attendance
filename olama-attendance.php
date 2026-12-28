@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.3.1
+ * Version: 0.3.2
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -41,8 +41,23 @@ add_action('olama_users_register_modules',function(){
     olama_users_register_module(['id'=>'olama_attendance','plugin'=>'olama-attendance','label'=>'إدارة الدوام والإجازات','capability'=>'olama_attendance_self','items'=>$items]);
 });
 add_filter('olama_dashboard_cards',function($cards){
-    $cards[]=['id'=>'olama-attendance','label'=>'دوامي','description'=>'إدارة الدوام والإجازات','icon'=>'dashicons-clock','active'=>true,'accent'=>'#064ad9','accent_rgb'=>'6,74,217','capability'=>'olama_attendance_self','primary_url'=>home_url('/dawami/'),'submenus'=>[]];
+    // The hub hides cards without an accessible admin menu or explicit action.
+    $portal=home_url('/dawami/');
+    $cards[]=[
+        'id'=>'olama-attendance','label'=>'دوامي','description'=>'إدارة الدوام والإجازات',
+        'icon'=>'dashicons-clock','active'=>true,'accent'=>'#064ad9','accent_rgb'=>'6,74,217',
+        'capability'=>'olama_attendance_self','primary_url'=>$portal,
+        'submenus'=>[[
+            'id'=>'olama_attendance.self','label'=>'دوامي','icon'=>'dashicons-clock',
+            'capability'=>'olama_attendance_self','url'=>$portal,'color'=>'#064ad9'
+        ]]
+    ];
     return $cards;
+});
+add_action('admin_enqueue_scripts',function($hook){
+    if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.2',true);
+    wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
     add_menu_page('إدارة الدوام والإجازات','إدارة الدوام','manage_options','olama-attendance',__NAMESPACE__.'\render','dashicons-clock');

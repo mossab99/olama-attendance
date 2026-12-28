@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.1
+# Olama Attendance 0.3.2
 
 This is a pilot build. Recording defaults to off. It has no payroll, hardware, background location tracking or external message delivery.
 
@@ -9,6 +9,10 @@ Back up the database and plugin directory. Use HTTPS on a staging copy with PHP 
 Upload the ZIP, or activate the existing plugin directory. Activation installs the site-prefixed olama_staff_attendance_events event table. The schema version is checked at init. Deactivation retains data. For rollback disable recording, take a fresh backup, deactivate and restore the previous code. Restore the database only as a coordinated site recovery.
 
 Use /dawami/ on the site origin with WordPress front-controller routing or place [olama_staff_attendance] on one private uncached page. If /attendance/ already hosts student attendance, use a separate staff page. Olama School owns [olama_attendance] and the olama_attendance table. Version 0.1.1 leaves that table untouched. After upgrading from 0.1.0, compare the student schema against a pre-install backup before considering repairs. Any legacy staff data requires separate review and is not automatically imported. Exclude /dawami/, any shortcode page, wp-admin, /wp-json/olama-attendance/v1/* and equivalent rest_route query URLs from Cloudflare, Nginx, page caches and service workers. Disable request-body logging for these endpoints. Preserve HTTPS detection and WordPress cookies through the trusted proxy.
+
+## Employee dashboard
+
+Linked active employees with olama_attendance_self get a دوامي shortcut in Daily Tasks or above Quick Actions when the teacher task list is absent. The employee link opens /dawami/ and leaves student attendance unchanged.
 
 ## Setup
 
