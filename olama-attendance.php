@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.1.0
+ * Version: 0.1.1
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -22,7 +22,7 @@ const CAPS = [
 ];
 register_activation_hook(__FILE__, __NAMESPACE__.'\install');
 add_action('init',function(){
-    if(get_option('oa_schema')!=='1') install();
+    if(get_option('oa_schema')!==SCHEMA_VERSION) install();
 });
 add_filter('olama_core_capability_groups',function($groups){
     foreach(CAPS as $key=>$label) $caps["olama_attendance_$key"]=$label;
@@ -47,13 +47,14 @@ function render(){
     wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/attendance/')),'admin'=>is_admin()]);
     echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
 }
-add_shortcode('olama_attendance',function(){
+add_shortcode('olama_staff_attendance',function(){
     if(!is_user_logged_in()) return '<a href="'.esc_url(wp_login_url(home_url('/attendance/'))).'">تسجيل الدخول</a>';
     ob_start();render();return ob_get_clean();
 });
 add_action('template_redirect',function(){
     $direct=untrailingslashit(wp_parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH))===wp_parse_url(home_url('/attendance'),PHP_URL_PATH);
-    if(!$direct && !(is_singular() && has_shortcode(get_post()->post_content,'olama_attendance'))) return;
+    if(is_singular() && has_shortcode(get_post()->post_content,'olama_attendance')) return;
+    if(!$direct && !(is_singular() && has_shortcode(get_post()->post_content,'olama_staff_attendance'))) return;
     nocache_headers();
     if(!is_user_logged_in()) auth_redirect();
     if(!$direct) return;

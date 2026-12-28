@@ -1,4 +1,4 @@
-# Olama Attendance 0.1.0
+# Olama Attendance 0.1.1
 
 This is a pilot build. Recording defaults to off. It has no payroll, hardware, background location tracking or external message delivery.
 
@@ -6,9 +6,9 @@ This is a pilot build. Recording defaults to off. It has no payroll, hardware, b
 
 Back up the database and plugin directory. Use HTTPS on a staging copy with PHP 8.2+, WordPress and InnoDB. Activate Olama Core, Users, School and Employees first. Transportation is optional for published trip assignments. Verify that active staff mappings are complete and unique. The current Employees integration supports up to 1,000 active staff. No existing Olama role is changed.
 
-Upload the ZIP, or activate the existing plugin directory. Activation installs the site-prefixed olama_attendance event table. The schema version is checked at init. Deactivation retains data. For rollback disable recording, take a fresh backup, deactivate and restore the previous code. Restore the database only as a coordinated site recovery.
+Upload the ZIP, or activate the existing plugin directory. Activation installs the site-prefixed olama_staff_attendance_events event table. The schema version is checked at init. Deactivation retains data. For rollback disable recording, take a fresh backup, deactivate and restore the previous code. Restore the database only as a coordinated site recovery.
 
-Use /attendance/ on the site origin with WordPress front-controller routing or place [olama_attendance] on one private uncached page. The standalone route owns that path. Exclude it, any shortcode page, wp-admin, /wp-json/olama-attendance/v1/* and equivalent rest_route query URLs from Cloudflare, Nginx, page caches and service workers. Disable request-body logging for these endpoints. Preserve HTTPS detection and WordPress cookies through the trusted proxy.
+Use /attendance/ on the site origin with WordPress front-controller routing or place [olama_staff_attendance] on one private uncached page. If /attendance/ already hosts student attendance, use a separate staff page. Olama School owns [olama_attendance] and the olama_attendance table. Version 0.1.1 leaves that table untouched. After upgrading from 0.1.0, compare the student schema against a pre-install backup before considering repairs. Any legacy staff data requires separate review and is not automatically imported. Exclude it, any shortcode page, wp-admin, /wp-json/olama-attendance/v1/* and equivalent rest_route query URLs from Cloudflare, Nginx, page caches and service workers. Disable request-body logging for these endpoints. Preserve HTTPS detection and WordPress cookies through the trusted proxy.
 
 ## Setup
 

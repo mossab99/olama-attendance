@@ -6,7 +6,9 @@ class Fault extends \RuntimeException {}
 function check($ok,$msg='بيانات غير صالحة',$code=400){
     if(!$ok) throw new Fault($msg,$code);
 }
-function table(){global $wpdb;return $wpdb->prefix.'olama_attendance';}
+// Olama School owns the similarly named olama_attendance student table.
+const SCHEMA_VERSION='2';
+function table(){global $wpdb;return $wpdb->prefix.'olama_staff_attendance_events';}
 function install(){
     global $wpdb;
     require_once ABSPATH.'wp-admin/includes/upgrade.php';
@@ -23,8 +25,12 @@ function install(){
  KEY subject (employee,day,kind),
  KEY stream (kind,day,id)
 ) ENGINE=InnoDB ".$wpdb->get_charset_collate().";");
-    $wpdb->query("INSERT IGNORE INTO $t VALUES (1,'mutex','','2000-01-01',0,0,'{}')");
-    if(!$wpdb->last_error)update_option('oa_schema','1');
+    $result=$wpdb->query("INSERT IGNORE INTO $t
+        (id, kind, employee, day, actor, stamp, payload)
+        VALUES (1,'mutex','','2000-01-01',0,0,'{}')");
+    if($result!==false && $wpdb->get_var("SELECT kind FROM $t WHERE id=1")==='mutex'){
+        update_option('oa_schema',SCHEMA_VERSION);
+    }
 }
 function today(){return wp_date('Y-m-d',null,new \DateTimeZone('Asia/Amman'));}
 function dateOK($d){check(is_string($d)&&preg_match('/^\d{4}-\d\d-\d\d$/D',$d)&&date('Y-m-d',strtotime($d))===$d);return $d;}
