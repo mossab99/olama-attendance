@@ -1,0 +1,94 @@
+<?php
+/**
+ * Plugin Name: Olama Attendance
+ * Description: إدارة الدوام والإجازات
+ * Version: 0.1.0
+ * Requires PHP: 8.2
+ * Text Domain: olama-attendance
+ * License: GPL-2.0-or-later
+ */
+namespace Olama\Attendance;
+defined('ABSPATH') || exit;
+require_once __DIR__.'/store.php';
+require_once __DIR__.'/day.php';
+require_once __DIR__.'/actions.php';
+
+const CAPS = [
+ 'self'=>'دوامي','view'=>'متابعة الدوام','review'=>'مراجعة الطلبات','correct'=>'اقتراح تصحيح',
+ 'manage_schedules'=>'الجداول','manage_sites'=>'المواقع','export'=>'تصدير','audit'=>'التدقيق',
+ 'configure'=>'الإعدادات','manage_browsers'=>'الأجهزة','transport'=>'الجولات','leave'=>'الإجازات',
+ 'overtime'=>'الإضافي','prepare'=>'تحضير الشهر','approve'=>'اعتماد الشهر','close'=>'الإقفال',
+ 'reopen'=>'إعادة الفتح','final_reports'=>'الكشوف المعتمدة'
+];
+register_activation_hook(__FILE__, __NAMESPACE__.'\install');
+add_action('init',function(){
+    if(get_option('oa_schema')!=='1') install();
+});
+add_filter('olama_core_capability_groups',function($groups){
+    foreach(CAPS as $key=>$label) $caps["olama_attendance_$key"]=$label;
+    $groups['olama_attendance']=['label'=>'إدارة الدوام والإجازات','caps'=>$caps];
+    return $groups;
+});
+add_action('olama_users_register_modules',function(){
+    foreach(CAPS as $key=>$label) $items[]=['type'=>'submenu','id'=>"olama_attendance.$key",'label'=>$label,'capability'=>"olama_attendance_$key"];
+    olama_users_register_module(['id'=>'olama_attendance','plugin'=>'olama-attendance','label'=>'إدارة الدوام والإجازات','capability'=>'olama_attendance_self','items'=>$items]);
+});
+add_filter('olama_dashboard_cards',function($cards){
+    $cards[]=['id'=>'olama-attendance','label'=>'دوامي','description'=>'إدارة الدوام والإجازات','icon'=>'dashicons-clock','active'=>true,'accent'=>'#064ad9','accent_rgb'=>'6,74,217','capability'=>'olama_attendance_self','primary_url'=>home_url('/attendance/'),'submenus'=>[]];
+    return $cards;
+});
+add_action('admin_menu',function(){
+    add_menu_page('إدارة الدوام والإجازات','إدارة الدوام','manage_options','olama-attendance',__NAMESPACE__.'\render','dashicons-clock');
+});
+function render(){
+    if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.1.0');
+    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.1.0',true);
+    wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/attendance/')),'admin'=>is_admin()]);
+    echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
+}
+add_shortcode('olama_attendance',function(){
+    if(!is_user_logged_in()) return '<a href="'.esc_url(wp_login_url(home_url('/attendance/'))).'">تسجيل الدخول</a>';
+    ob_start();render();return ob_get_clean();
+});
+add_action('template_redirect',function(){
+    $direct=untrailingslashit(wp_parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH))===wp_parse_url(home_url('/attendance'),PHP_URL_PATH);
+    if(!$direct && !(is_singular() && has_shortcode(get_post()->post_content,'olama_attendance'))) return;
+    nocache_headers();
+    if(!is_user_logged_in()) auth_redirect();
+    if(!$direct) return;
+    status_header(200);
+    ob_start();render();$html=ob_get_clean();
+    echo '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دوامي</title>';
+    wp_print_styles(['oa']);
+    echo '<body style="margin:0;background:#f3f6fc">'.$html;
+    wp_print_scripts(['oa']);
+    echo '</body></html>';exit;
+},0);
+add_action('rest_api_init',function(){
+    foreach(['state','monitor','settings','enroll','browser','begin','verify','request','decide','publish','trip','period','export'] as $op){
+        $read=in_array($op,['state','monitor','settings'],true);
+        register_rest_route('olama-attendance/v1','/'.$op,[
+          'methods'=>$read?'GET':'POST',
+          'permission_callback'=>fn($r)=>is_user_logged_in() && wp_verify_nonce($r->get_header('X-WP-Nonce'),'wp_rest'),
+          'callback'=>function($r)use($op,$read){
+              global $wpdb;
+              nocache_headers();
+              try{
+                  check(ready(),'تعذر الوصول إلى دليل الموظفين',503);
+                  if(!$read){
+                      check($wpdb->query('START TRANSACTION')!==false);
+                      check($wpdb->get_var('SELECT id FROM '.table().' WHERE id=1 FOR UPDATE')==1,'خطأ في التخزين',503);
+                  }
+                  $result=dispatch($op,$read?$r->get_query_params():($r->get_json_params()?:[]));
+                  if(!$read) check($wpdb->query('COMMIT')!==false);
+                  return rest_ensure_response($result);
+              }catch(\Throwable $e){
+                  if(!$read)$wpdb->query('ROLLBACK');
+                  $known=$e instanceof Fault;
+                  return new \WP_Error($known?'oa_'.substr(md5($e->getMessage()),0,8):'oa_error',$known?$e->getMessage():'تعذر تنفيذ العملية',['status'=>$known?$e->getCode():500]);
+              }
+          }
+        ]);
+    }
+});

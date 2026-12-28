@@ -1,0 +1,117 @@
+<?php
+namespace Olama\Attendance;
+use Olama_Employees_Employee_Directory as Directory;
+defined('ABSPATH') || exit;
+class Fault extends \RuntimeException {}
+function check($ok,$msg='بيانات غير صالحة',$code=400){
+    if(!$ok) throw new Fault($msg,$code);
+}
+function table(){global $wpdb;return $wpdb->prefix.'olama_attendance';}
+function install(){
+    global $wpdb;
+    require_once ABSPATH.'wp-admin/includes/upgrade.php';
+    $t=table();
+    dbDelta("CREATE TABLE $t (
+ id bigint unsigned NOT NULL AUTO_INCREMENT,
+ kind varchar(24) NOT NULL,
+ employee varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+ day date NOT NULL,
+ actor bigint unsigned NOT NULL,
+ stamp bigint unsigned NOT NULL,
+ payload longtext NOT NULL,
+ PRIMARY KEY  (id),
+ KEY subject (employee,day,kind),
+ KEY stream (kind,day,id)
+) ENGINE=InnoDB ".$wpdb->get_charset_collate().";");
+    $wpdb->query("INSERT IGNORE INTO $t VALUES (1,'mutex','','2000-01-01',0,0,'{}')");
+    if(!$wpdb->last_error)update_option('oa_schema','1');
+}
+function today(){return wp_date('Y-m-d',null,new \DateTimeZone('Asia/Amman'));}
+function dateOK($d){check(is_string($d)&&preg_match('/^\d{4}-\d\d-\d\d$/D',$d)&&date('Y-m-d',strtotime($d))===$d);return $d;}
+function put($kind,$employee,$day,$data){
+    global $wpdb;
+    $GLOBALS['oaRead']=[];
+    check($wpdb->insert(table(),compact('kind','employee','day')+['actor'=>get_current_user_id(),'stamp'=>time(),'payload'=>wp_json_encode($data)])!==false,'تعذر الحفظ',503);
+    return (int)$wpdb->insert_id;
+}
+// Read-only request cache for the monitor. Do not reuse across writes.
+function primeReport($d){
+    global $oaRead;
+    $oaRead=[];
+    foreach(rows(null,null,$d,$d) as $r)$oaRead['day'][$r['employee']][]=$r;
+    $oaRead['date']=$d;
+    $first=substr($d,0,7).'-01';
+    foreach(rows('period',null,$first,$first) as $r)$oaRead['period'][$r['employee']][]=$r;
+    if(can('manage_browsers'))foreach(rows('browser') as $r)$oaRead['browser'][$r['employee']][]=$r;
+    $oaRead['ready']=true;
+}
+function rows($kind=null,$employee=null,$from=null,$to=null,$id=null){
+    global $wpdb;
+    global $oaRead;
+    if(!empty($oaRead['ready'])&&$employee!==null&&$id===null){
+        if($kind==='browser'&&$from===null&&$to===null&&isset($oaRead['browser']))return $oaRead['browser'][$employee]??[];
+        if($kind==='period'&&$from===substr($oaRead['date'],0,7).'-01'&&$from===$to)return $oaRead['period'][$employee]??[];
+        if($from===$oaRead['date']&&$from===$to){
+            $list=$oaRead['day'][$employee]??[];
+            return $kind===null?$list:array_values(array_filter($list,fn($r)=>$r['kind']===$kind));
+        }
+    }
+    $sql='SELECT * FROM '.table().' WHERE id>1';
+    foreach(['kind=%s'=>$kind,'employee=%s'=>$employee,'day>=%s'=>$from,'day<=%s'=>$to,'id=%d'=>$id] as $where=>$v)
+        if($v!==null)$sql.=$wpdb->prepare(" AND $where",$v);
+    $list=$wpdb->get_results($sql.' ORDER BY id',ARRAY_A);
+    check(!$wpdb->last_error,'تعذر قراءة السجلات',503);
+    foreach($list as &$row){
+        $row+=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);
+        unset($row['payload']);
+    }
+    return $list;
+}
+function last($a){return end($a)?:[];}
+function ready(){return class_exists(Directory::class)&&Directory::available()&&function_exists('olama_users_can');}
+function actor(){
+    global $wpdb;
+    static $cache=[];
+    $uid=get_current_user_id();
+    if(array_key_exists($uid,$cache))return $cache[$uid];
+    if(!function_exists('olama_users_get_identity'))return Directory::get($uid);
+    $identity=olama_users_get_identity($uid);
+    if(($identity['identity_type']??'')!=='employee'||($identity['account_status']??'')!=='active')return $cache[$uid]=null;
+    $e=(string)$identity['oracle_identifier'];
+    $staff=olama_core()->staff()->get($uid);
+    $master=olama_core()->employees()->get_by_employee_id($e);
+    if($e===''||($master['employee_status']??'')!=='مستمر'||(string)($master['employee_id']??'')!==$e||(string)($staff['employee_id']??'')!==$e)return $cache[$uid]=null;
+    $table=esc_sql(\Olama_Users_DB::identities_table());
+    $count=$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $table WHERE wp_user_id=%d OR (identity_type='employee' AND account_status='active' AND oracle_identifier=%s)",$uid,$e));
+    if((int)$count!==1)return $cache[$uid]=null;
+    return $cache[$uid]=(object)['ID'=>$uid,'employee_id'=>$e,'display_name'=>wp_get_current_user()->display_name];
+}
+function roster(){
+    static $staff;
+    if(isset($staff))return $staff;
+    $users=Directory::active_users();
+    check(!function_exists('olama_core')||olama_core()->employees()->count('مستمر')<=1000,'يجب التحقق من اكتمال الدليل',503);
+    $staff=[];
+    foreach($users as $u){
+        $key=(string)$u->employee_id;
+        check($key!==''&&!isset($staff[$key]),'تعارض في ربط الحسابات',403);
+        $staff[$key]=['uid'=>(int)$u->ID,'name'=>$u->display_name,'eid'=>$key];
+    }
+    return $staff;
+}
+function can($cap){
+    return current_user_can('manage_options')|| (actor()&&olama_users_can('olama_attendance_'.$cap));
+}
+function allow($ok){check($ok,'غير مصرح بهذه العملية',403);}
+function config(){return last(rows('config'))['settings']??['mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];}
+function scope($cfg,$e){
+    return current_user_can('manage_options')||in_array($e,$cfg['scope'][get_current_user_id()]??[],true);
+}
+function independent($e,$row){
+    allow($row['actor']!=get_current_user_id()&&roster()[$e]['uid']!==get_current_user_id());
+}
+function note($p){
+    $s=sanitize_text_field($p['reason']??'');
+    check($s!==''&&strlen($s)<1500,'يرجى كتابة السبب');
+    return $s;
+}

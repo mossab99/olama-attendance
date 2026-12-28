@@ -1,0 +1,83 @@
+<?php
+namespace Olama\Attendance;
+if(PHP_SAPI!=='cli'||!defined('OA_ISOLATED_TEST')||DB_NAME!=='oatest')exit;
+class FixtureDirectory {
+    static function available(){return true;}
+    static function active_users(){return [2=>(object)['ID'=>2,'employee_id'=>'001','display_name'=>'موظف تجريبي']];}
+    static function get($id){return self::active_users()[$id]??null;}
+}
+class_alias(FixtureDirectory::class,'Olama_Employees_Employee_Directory');
+function get_current_user_id(){return $GLOBALS['actor'];}
+function current_user_can($cap){return get_current_user_id()===1;}
+function olama_users_can($cap){return $cap==='olama_attendance_self';}
+function expect($cond,$test){if(!$cond)throw new \Exception($test);echo "PASS $test\n";}
+function blocked($fn,$test){
+    try{$fn();}catch(Fault $e){expect(true,$test);return;}
+    expect(false,$test);
+}
+global $wpdb,$actor;
+$wpdb->query('START TRANSACTION');
+try{
+    $actor=1;$d=today();$e='001';
+    $site=['lat'=>0,'lng'=>0,'accuracy'=>35,'radius'=>100];
+    foreach([[24,8,'inside'],[90,10,'inside'],[96,12,'boundary'],[168,11,'outside'],[24,68,'inaccurate']] as [$dist,$acc,$out]){
+        $reading=['lat'=>rad2deg($dist/6371000),'lng'=>0,'accuracy'=>$acc,'timestamp'=>time()*1000];
+        expect(geo($site,$reading,time())===$out,$out);
+    }
+    $start=wp_date('H:i',time(),new \DateTimeZone('Asia/Amman'));
+    $end=wp_date('H:i',time()+25200,new \DateTimeZone('Asia/Amman'));
+    $c=['mode'=>'pilot','pilot'=>[$e],'scope'=>[],'balances'=>[$e=>['annual'=>14]],'late'=>10,'early'=>5,'window'=>90,'validity'=>365,'sites'=>['test'=>$site],
+    'plans'=>[['from'=>'2020-01-01','to'=>'2099-12-31','days'=>range(0,6),'staff'=>[$e],'shifts'=>[[$start,$end,'test']]]]];
+    dispatch('publish',['settings'=>$c,'version'=>0,'reason'=>'fixture']);
+    $actor=2;
+    $_COOKIE['__Host-oa']=bin2hex(random_bytes(32));
+    $ref=put('browser',$e,$d,['uid'=>2,'status'=>'pending','code'=>'123456','expires'=>time()+3600,'digest'=>hash('sha256',$_COOKIE['__Host-oa'])]);
+    $approve=['employee'=>$e,'ref'=>$ref,'code'=>'123456','status'=>'approved','reason'=>'test'];
+    blocked(fn()=>dispatch('browser',$approve),'self approval denied');
+    $actor=1;dispatch('browser',$approve);
+    $actor=2;
+    $state=dispatch('state',[]);
+    expect($state['device']==='approved','browser approval');
+    file_put_contents(sys_get_temp_dir().'/oakit28/state.json',wp_json_encode($state));
+    $p=['day'=>$d,'key'=>'0-in'];
+    $a=dispatch('begin',$p);
+    expect(dispatch('begin',$p)===$a,'double begin');
+    $reading['accuracy']=5;
+    $verify=['token'=>$a['token'],'reading'=>$reading];
+    expect(dispatch('verify',$verify)['outcome']==='inside','punch');
+    dispatch('verify',$verify);
+    expect(count(rows('event',$e,$d,$d))===1,'idempotent retry');
+    $other='2024-04-08';
+    $req=dispatch('request',['day'=>$other,'type'=>'leave','category'=>'annual','reason'=>'fixture']);
+    expect(balance($c,$e,'2024')['annual']['available']===13,'leave reservation');
+    $actor=1;
+    $approve['ref']=$req[0];
+    dispatch('decide',$approve);
+    blocked(fn()=>dispatch('decide',$approve),'duplicate decision');
+    expect(balance($c,$e,'2024')['annual']['approved']===1,'leave usage');
+    $actor=2;
+    $range=$c;
+    $range['plans'][0]['days']=[0,1,2,3,4];
+    $ids=leaveRange($range,$e,'2024-05-02',['type'=>'leave','until'=>'2024-05-05','reason'=>'fixture','category'=>'annual']);
+    expect(count($ids)===2,'weekend skipped');
+    $actor=1;
+    $report=dispatch('monitor',['day'=>$d]);
+    expect($report['due']===1&&$report['arrived']===1,'monitor');
+    $c['plans'][0]['shifts']=[['07:30','14:30','test']];
+    $date='2024-04-10';
+    foreach(['in'=>'07:46','out'=>'14:30'] as $k=>$v)put('event',$e,$date,['key'=>'0-'.$k,'effective'=>at($date,$v)]);
+    $row=day($c,$e,$date);
+    expect($row['late']===960&&$row['beyond']===360,'grace');
+    $date='2024-04-11';
+    foreach(['in'=>'07:25','out'=>'14:30','exit'=>'10:00','return'=>'11:15'] as $k=>$v)put('event',$e,$date,['key'=>'0-'.$k,'effective'=>at($date,$v)]);
+    $ref=put('request',$e,$date,['type'=>'permission','slot'=>0,'start'=>at($date,'10:00'),'finish'=>at($date,'11:00')]);
+    put('decision',$e,$date,['ref'=>$ref,'status'=>'approved']);
+    $row=day($c,$e,$date);
+    expect($row['worked']===350*60&&$row['credit']===60*60,'permission interval');
+    $c['plans'][0]['shifts']=[['22:00','06:00','test']];
+    expect(day($c,$e,'2024-05-31')['required']===28800,'overnight');
+    $c['plans'][0]['shifts']=[['06:00','08:00','test'],['13:00','16:00','test']];
+    expect(day($c,$e,'2024-06-02')['required']===18000,'split shift');
+    put('period',$e,'2024-04-01',['stage'=>'close']);
+    blocked(fn()=>editable($e,$date),'period lock');
+}finally{$wpdb->query('ROLLBACK');}

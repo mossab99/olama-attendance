@@ -1,0 +1,193 @@
+<?php
+namespace Olama\Attendance;
+defined('ABSPATH') || exit;
+
+function at($day,$clock){
+    check(is_string($clock)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$clock));
+    return (new \DateTimeImmutable("$day $clock",new \DateTimeZone('Asia/Amman')))->getTimestamp();
+}
+function geo($site,$reading,$now){
+    foreach(['lat'=>90,'lng'=>180,'accuracy'=>100000,'timestamp'=>PHP_INT_MAX] as $key=>$limit){
+        $v=$reading[$key]??null;
+        if(!(is_int($v)||is_float($v))||!is_finite($v)||abs($v)>$limit)return 'invalid';
+    }
+    $age=$now-$reading['timestamp']/1000;
+    if($age>30||$age< -5)return 'stale';
+    $a=$reading['accuracy'];
+    if($a<=0||$a>$site['accuracy'])return 'inaccurate';
+    $x=deg2rad($site['lat']);$y=deg2rad($reading['lat']);
+    $h=sin(($x-$y)/2)**2+cos($x)*cos($y)*sin(deg2rad($site['lng']-$reading['lng'])/2)**2;
+    $d=12742000*asin(sqrt(min(1,$h)));
+    return $d+$a<=$site['radius']+1e-6?'inside':($d-$a>$site['radius']?'outside':'boundary');
+}
+function validate($c){
+    check(in_array($c['mode']??'', ['off','pilot','active','suspended'],true));
+    foreach(['scope','sites','plans','pilot','balances'] as $k)check(is_array($c[$k]??null));
+    foreach(['validity'=>730,'window'=>240,'late'=>120,'early'=>120] as $k=>$limit)
+        check(is_int($c[$k]??null)&&$c[$k]>=($k==='late'||$k==='early'?0:1)&&$c[$k]<=$limit);
+    foreach($c['sites'] as $s){
+        foreach(['lat'=>90,'lng'=>180,'radius'=>5000,'accuracy'=>500] as $key=>$limit)
+            check(is_numeric($s[$key]??null)&&abs($s[$key])<=$limit,'تحقق من الموقع');
+        check($s['accuracy']>0&&$s['radius']>0);
+    }
+    foreach(array_merge([$c['pilot']],array_values($c['scope'])) as $ids)
+        foreach($ids as $e)check(is_string($e)&&isset(roster()[$e]),'رقم الموظف غير صحيح');
+    foreach($c['balances'] as $types) foreach($types as $n)check(is_int($n)&&$n>=0);
+    $seen=[];
+    foreach($c['plans'] as $plan){
+        $from=dateOK($plan['from']);$to=dateOK($plan['to']);check($from<=$to);
+        check(is_array($plan['days'])&&is_array($plan['shifts'])&&is_array($plan['staff']));
+        $end=0;
+        foreach($plan['shifts'] as $shift){
+            [$a,$b,$site]=$shift;
+            $start=at($from,$a);$finish=at($from,$b);
+            check(isset($c['sites'][$site])&&$finish!==$start&&$start>=$end,'تداخل الفترات أو موقع غير معروف');
+            $end=$finish+($finish<$start?86400:0);
+        }
+        foreach($plan['staff'] as $e){
+            check(is_string($e)&&isset(roster()[$e]),'موظف غير معروف');
+            foreach($plan['days'] as $weekday){
+                check(is_int($weekday)&&$weekday>=0&&$weekday<=6);
+                foreach($seen[$e][$weekday]??[] as [$l,$r,$priority])
+                    check($r<$from||$l>$to||$priority!==($plan['priority']??0),'تعارض جداول بنفس الأولوية');
+                $seen[$e][$weekday][]=[$from,$to,$plan['priority']??0];
+            }
+        }
+    }
+    if(in_array($c['mode'],['pilot','active']))check($seen&&$c['sites']&&($c['mode']==='active'||$c['pilot']),'أكمل إعداد الموقع والجدول والتجربة');
+}
+function schedule($c,$e,$d){
+    $best=null;
+    foreach($c['plans'] as $p){
+        if($d<$p['from']||$d>$p['to']||!in_array($e,$p['staff'],true)||!in_array((int)date('w',strtotime($d)),$p['days'],true))continue;
+        if(!$best||($best['priority']??0)<($p['priority']??0))$best=$p;
+    }
+    $slots=[];
+    foreach($best['shifts']??[] as [$a,$b,$site]){
+        $start=at($d,$a);$end=at($d,$b);
+        $finish=$end+($end<$start?86400:0);
+        $slots[]=compact('start','finish','site')+['campusStart'=>$start,'campusEnd'=>$finish];
+    }
+    return $slots;
+}
+function trips($year,$dir){
+    static $cache=[];
+    if(!class_exists('Olama_Transportation_Shared_Trips'))return [];
+    $key=$year.$dir;
+    if(!isset($cache[$key])){
+        $cache[$key]=[];
+        foreach(\Olama_Transportation_Shared_Trips::list_for_context($year,$dir) as $t)
+            if($t['status']==='published')$cache[$key][$t['id']]=array_intersect_key($t,array_flip(['id','bus_id','bus_number','bus_trip_number','companion_user_id']));
+    }
+    return $cache[$key];
+}
+function assignments($d){
+    $out=[];
+    foreach(rows('trip',null,$d,$d) as $r)$out[$r['direction'].':'.$r['trip']]=$r;
+    return $out;
+}
+function requests($e,$from=null,$to=null){
+    $out=[];
+    foreach(rows(null,$e,$from,$to) as $r){
+        if($r['kind']==='request')$out[$r['id']]=$r+['status'=>'pending'];
+        if($r['kind']==='decision'&&isset($out[$r['ref']])){
+            $out[$r['ref']]['status']=$r['status'];
+            $out[$r['ref']]['decision']=$r;
+        }
+    }
+    return $out;
+}
+function balance($cfg,$e,$year){
+    $out=[];
+    foreach($cfg['balances'][$e]??[] as $type=>$n)$out[$type]=['opening'=>$n,'available'=>$n,'pending'=>0,'approved'=>0];
+    foreach(requests($e,"$year-01-01","$year-12-31") as $r){
+        if($r['type']!=='leave'||!in_array($r['status'],['pending','approved']))continue;
+        $k=$r['category'];
+        check(isset($out[$k]),'نوع إجازة غير متاح');
+        $out[$k][$r['status']]++;$out[$k]['available']--;
+    }
+    return $out;
+}
+function period($e,$d){return last(rows('period',$e,substr($d,0,7).'-01',substr($d,0,7).'-01'));}
+function editable($e,$d){
+    check(in_array(period($e,$d)['stage']??'open',['open','reopen'],true),'الفترة قيد الاعتماد أو مغلقة',409);
+}
+function day($c,$e,$d){
+    $state=period($e,$d);
+    if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
+    $slots=schedule($c,$e,$d);
+    $conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
+    foreach(assignments($d) as $a){
+        if($a['employee']!==$e)continue;
+        $dir=$a['direction'];$field=$dir==='morning'?'start':'finish';
+        $i=$dir==='morning'?0:count($slots)-1;
+        if(!isset($slots[$i],trips($a['year'],$dir)[$a['trip']])){$conflict=true;continue;}
+        $slots[$i][$field]=at($d,$a['clock']);
+        $slots[$i][$dir]=['bus'=>$a['bus'],'trip'=>$a['trip'],'version'=>$a['id']];
+    }
+    foreach(rows('event',$e,$d,$d) as $r)$events[$r['key']]=$r['effective'];
+    foreach(requests($e,$d,$d) as $r){
+        if($r['status']==='pending')$pending++;
+        if($r['status']!=='approved')continue;
+        switch($r['type']){
+            case 'leave':$leave=true;break;
+            case 'correction':$events[$r['key']]=$r['effective'];break;
+            case 'permission':$permissions[$r['slot']]=$r;break;
+            case 'overtime':$approved+=$r['minutes']*60;break;
+        }
+    }
+    $required=$worked=$late=$beyond=$early=$missing=$credit=0;
+    $actions=[];
+    foreach($slots as $i=>&$s){
+        $a=$s['start'];$b=$s['finish'];
+        if($b<=$a||($leave&&(isset($s['morning'])||isset($s['afternoon']))))$conflict=true;
+        $required+=max(0,$b-$a);
+        if($leave)continue;
+        $in=$events["$i-in"]??null;$out=$events["$i-out"]??null;
+        $s['in']=$in;$s['out']=$out;
+        $late+=$in?max(0,$in-$a):0;
+        $beyond+=$in?max(0,$in-$a-$c['late']*60):0;
+        $early+=$out?max(0,$b-$out-$c['early']*60):0;
+        $steps=['in'=>[$a,isset($s['morning'])]];
+        $away=0;
+        if(isset($permissions[$i])){
+            $p=$permissions[$i];
+            $steps['exit']=[$p['start'],false];$steps['return']=[$p['finish'],false];
+            $x=$events["$i-exit"]??null;$y=$events["$i-return"]??null;
+            if($x&&$y){
+                if($x>=$y||$x<$in||($out&&$y>$out))$conflict=true;
+                $away=max(0,$y-$x);
+                $credit+=max(0,min($y,$p['finish'])-max($x,$p['start']));
+            }
+        }
+        $steps['out']=[$b,isset($s['afternoon'])];
+        if($in&&$out){
+            if($in>=$out)$conflict=true;
+            $worked+=max(0,$out-$in-$away);
+        }
+        foreach($steps as $key=>[$due,$bus]){
+            $id="$i-$key";
+            if(isset($events[$id]))continue;
+            $missing++;
+            if($key==='in'&&$out)continue;
+            if($key==='out'&&(!$in&&time()<$b-$c['early']*60))continue;
+            if($key==='out'&&isset($events["$i-exit"])&&!isset($events["$i-return"]))continue;
+            if(in_array($key,['exit','return'])&&(!$in||$out||($key==='return'&&!isset($events["$i-exit"]))))continue;
+            if($key==='exit'&&isset($events["$i-return"]))continue;
+            $window=$c['window']*60;
+            if(time()>=$due-$window&&time()<=$due+$window)
+                $actions[]=['key'=>$id,'due'=>$due,'gps'=>!$bus,'site'=>$s['site']];
+        }
+    }
+    unset($s);
+    foreach($events as $eventKey=>$stamp){
+        if(!isset($slots[(int)explode('-',$eventKey)[0]]))$conflict=true;
+    }
+    if($leave){$credit=$required;if($events)$conflict=true;}
+    if($conflict)$actions=[];
+    usort($actions,fn($x,$y)=>abs(time()-$x['due'])<=>abs(time()-$y['due']));
+    $extra=max(0,$worked-$required);
+    $deficit=max(0,$required-$worked-$credit);
+    $approved=min($extra,$approved);
+    return compact('d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
+}

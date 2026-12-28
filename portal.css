@@ -1,0 +1,54 @@
+#oa{--blue:#073ecb;--ink:#101c3e;font:15px/1.55 Tahoma,Arial,sans-serif;color:var(--ink);max-width:500px;margin:auto;background:#fbfcff;min-height:100dvh;overflow-wrap:anywhere;box-shadow:0 0 25px #18387210}
+#oa *{box-sizing:border-box}
+#oa.wide{max-width:1100px}
+#oa .body{padding:10px 12px 104px}
+#oa header,#oa .line,#oa .greet,#oa nav,#oa .trust,#oa .quick{display:flex;align-items:center;justify-content:space-between;gap:5px}
+#oa header{padding:4px 14px;border-bottom:1px solid #d9e2f2;background:white;font-size:18px}
+#oa svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;margin-inline-end:6px}
+#oa header svg{color:var(--blue)}
+#oa button,#oa input,#oa select,#oa textarea{min-height:44px;font:inherit;border:1px solid #cbd8ef;max-width:100%;border-radius:10px;padding:7px 12px;background:white;color:var(--ink);margin:3px}
+#oa button{font-weight:bold;cursor:pointer;color:var(--blue)}
+#oa button:hover,#oa .selected{background:#edf4ff;color:var(--blue)}
+#oa :focus-visible{outline:3px solid #f39b00;outline-offset:2px}
+#oa .greet{margin:3px 0 12px;font-size:14px}
+#oa .greet strong{font-size:20px}
+#oa .hero{background:linear-gradient(130deg,#0851ef,#002eae);border-radius:17px;color:white;padding:14px;text-align:center;font-size:18px}
+#oa .hero small{background:#ffffff29;padding:4px 9px;border-radius:9px;font-size:13px}
+#oa time{font:bold 46px/1.2 Arial;display:block;margin:5px 0}
+#oa .scene{height:74px;background:url(scene.svg) center bottom/contain no-repeat}
+#oa .bus{background-image:url(bus.svg)}
+#oa .hero button,#oa .hero strong{display:block;width:100%;background:white;color:#0736b0;font-size:19px;margin:8px 0 0;padding:9px;border-radius:12px}
+#oa .trust{font-size:13px;background:#eaf1fc;border-radius:10px;padding:8px;margin:9px 0}
+#oa .trust span:first-child{color:#096138}
+#oa section,#oa details{padding:12px 15px;border-radius:13px;border:1px solid #d6e0f0;background:white;margin:9px 0;box-shadow:0 4px 12px #172f6205}
+#oa summary{cursor:pointer;font-weight:bold}
+#oa .step{padding:8px 14px 4px 0;margin-right:8px;border-right:2px solid #adc6ff;position:relative}
+#oa .step:before{content:'';position:absolute;right:-6px;top:15px;border:2px solid var(--blue);border-radius:50%;background:white;width:7px;height:7px}
+#oa h3,#oa p{margin:7px 0}
+#oa .quick button,#oa nav button,#oa header button{border:none;background:transparent;margin:0;padding:4px}
+#oa .quick button,#oa nav button{flex:1;display:grid;justify-items:center;gap:3px}
+#oa .quick svg{background:#def8e3;color:#087632;border-radius:11px;width:72px;height:43px;padding:8px;margin:0}
+#oa .quick button:nth-child(2) svg{background:#fff1d9;color:#b65700}
+#oa .quick button:last-child svg{background:#dfebff;color:var(--blue)}
+#oa nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);background:white;box-shadow:0 -2px 12px #19345f12;width:min(500px,100%);z-index:50;padding:6px 3px calc(6px + env(safe-area-inset-bottom));gap:0}
+#oa nav button{font-size:12px;color:#475675;padding:2px;min-width:0}
+#oa nav .selected{color:var(--blue);background:#eff5ff}
+#oa nav svg{margin:0}
+#oa dialog{border:none;border-radius:20px 20px 0 0;padding:22px;width:min(100%,500px);max-width:100%;max-height:90dvh;margin:auto auto 0;color:var(--ink)}
+#oa dialog::backdrop{background:#0c224b88}
+#oa label{display:block;margin:8px 0}
+#oa label input,#oa label select,#oa textarea{display:block;width:100%;margin:4px 0}
+#oa textarea{font:14px/1.6 monospace}
+#oa .save{background:var(--blue);color:white}
+#oa .sr{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+#oa[aria-busy=true] button{opacity:.65}
+@media print{#oa nav,#oa button,#oa input,#wpadminbar,#adminmenuwrap{display:none}#oa section{break-inside:avoid}}
+#oa .check{display:inline-flex;align-items:center;margin-inline-end:16px;gap:6px}
+#oa .check input{width:20px;height:20px;min-height:20px;accent-color:var(--blue)}
+#oa #oaeditor{background:#edf3ff;border-radius:15px;padding:14px}
+#oa #oaeditor summary{font-weight:bold;color:var(--blue);padding:5px 0}
+#oa .matrix{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;direction:ltr}
+#oa .matrix a{background:#eff3fa;text-align:center;border-radius:7px;padding:8px 0;color:var(--ink)}
+#oa .matrix .warn{background:#ffdfaf}
+#oa .matrix .done{background:#c8f3dc}
+#oa .matrix .vac{background:#caddff}
