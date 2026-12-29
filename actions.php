@@ -67,9 +67,15 @@ function punch($op,$c,$e,$p){
         check(in_array($d,[today(),date('Y-m-d',strtotime(today().' -1 day'))]));
     }
     editable($e,$d);
-    $day=day($c,$e,$d);
+    $day=day($c,$e,$d,$now);
     $action=$day['actions'][0]??null;
-    check($action&&$action['key']===($a['key']??$p['key']??''),'تغيّر الإجراء أو انتهت نافذته',409);
+    $requested=$a['key']??$p['key']??'';
+    // Near closing, allow a late arrival as well as checkout without an entry.
+    if($action&&$action['gps']&&str_ends_with($action['key'],'-out')&&$requested===explode('-',$action['key'])[0].'-in'){
+        $arrival=array_column($day['actions'],null,'key')[$requested]??null;
+        if($arrival&&$arrival['gps'])$action=$arrival;
+    }
+    check($action&&$action['key']===$requested,'تغيّر الإجراء أو انتهت نافذته',409);
     $key=$action['key'];$gps=$action['gps'];
     $version=hash('sha256',serialize([$c['_version'],$day['slots'],$day['events'],$action]));
     if($op==='begin'){
@@ -264,8 +270,8 @@ function dispatch($op,$p){
         if(!$self||!can('self'))return $base;
         $b=device($me);
         $previous=date('Y-m-d',strtotime("$d -1 day"));
-        $y=day($c,$me,$previous);
-        $current=day($c,$me,$d);
+        $y=day($c,$me,$previous,$base['now']);
+        $current=day($c,$me,$d,$base['now']);
         if($d===today()&&$y['actions'])$current=$y;
         $history=[];
         if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);

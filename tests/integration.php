@@ -54,6 +54,38 @@ try{
     expect(dispatch('settings',[])['draft']===null,'published revision clears draft');
     expect(day($c,$e,'2098-06-01')['deficit']===0,'future shift excludes deficit');
 
+    $school=$c;
+    $school['plans'][0]['shifts']=[['08:30','14:00','test']];
+    $schoolDay='2026-12-29';
+    $atSchool=fn($clock)=>day($school,$e,$schoolDay,at($schoolDay,$clock));
+    $before=$atSchool('06:59');
+    expect(!$before['actions']&&$before['nextAction']['key']==='0-in'&&$before['nextAction']['opens']===at($schoolDay,'07:00'),'next check-in before the window');
+    expect($atSchool('07:00')['actions'][0]['key']==='0-in'&&$atSchool('08:30')['actions'][0]['gps'],'check-in opens on time and requires location');
+    $midday=$atSchool('11:00');
+    expect($midday['actions'][0]['key']==='0-in'&&$midday['actions'][0]['gps']&&!$midday['missedAction'],'late check-in available during school hours');
+    expect(array_column($atSchool('13:55')['actions'],'key')===['0-out','0-in'],'checkout and late arrival both available near finish');
+    expect(array_column($atSchool('14:00')['actions'],'key')===['0-out'],'no arrival after school ends');
+    $after=$atSchool('16:49');
+    expect(!$after['actions']&&!$after['nextAction']&&$after['missedAction']==='0-in','late afternoon offers a correction for missing arrival');
+    $wpdb->query('SAVEPOINT school_clock');
+    put('event',$e,$schoolDay,['key'=>'0-in','effective'=>at($schoolDay,'11:00')]);
+    $early=$atSchool('11:01');
+    expect($early['late']===9000&&$early['beyond']===8400,'late check-in retains actual delay and grace');
+    expect($early['actions'][0]['key']==='0-out'&&$early['actions'][0]['earlyUntil']===at($schoolDay,'13:55'),'early checkout available after check-in');
+    expect($atSchool('15:30')['actions'][0]['key']==='0-out','checkout includes closing boundary');
+    expect($atSchool('16:49')['missedAction']==='0-out','missed checkout correction selects departure');
+    put('event',$e,$schoolDay,['key'=>'0-out','effective'=>at($schoolDay,'14:00')]);
+    $done=$atSchool('16:49');
+    expect(!$done['missing']&&!$done['actions']&&!$done['nextAction']&&!$done['missedAction'],'completed shift has no further action');
+    $wpdb->query('ROLLBACK TO SAVEPOINT school_clock');
+    put('event',$e,$schoolDay,['key'=>'0-in','effective'=>at($schoolDay,'08:30')]);
+    $permission=put('request',$e,$schoolDay,['type'=>'permission','slot'=>0,'start'=>at($schoolDay,'11:00'),'finish'=>at($schoolDay,'11:30')]);
+    put('decision',$e,$schoolDay,['ref'=>$permission,'status'=>'approved']);
+    expect($atSchool('11:00')['actions'][0]['key']==='0-exit','permission takes priority over early checkout');
+    put('event',$e,$schoolDay,['key'=>'0-exit','effective'=>at($schoolDay,'11:00')]);
+    expect(array_column($atSchool('11:30')['actions'],'key')===['0-return'],'checkout blocked while away');
+    $wpdb->query('ROLLBACK TO SAVEPOINT school_clock');
+
     $actor=2;
     $_COOKIE['__Host-oa']=bin2hex(random_bytes(32));
     $ref=put('browser',$e,$d,['uid'=>2,'status'=>'pending','code'=>'123456','expires'=>time()+3600,'digest'=>hash('sha256',$_COOKIE['__Host-oa'])]);

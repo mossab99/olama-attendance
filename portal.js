@@ -28,41 +28,70 @@ async function api(path,data){
    throw Error(res.redirected?'انتهت جلسة الدخول. حدّث الصفحة وسجّل الدخول مجدداً.':
     'تعذر قراءة رد خادم الدوام ('+res.status+'). حدّث الصفحة. إذا استمرت المشكلة، راجع سجل أخطاء ووردبريس.');
  }
- if(!res.ok)throw Error(json.message||'تعذر الاتصال');
+ if(!res.ok)throw Object.assign(Error(json.message||'تعذر الاتصال'),{status:res.status});
  return json;
 }
 const query=(path,params)=>path+(oaPortal.url.includes('?')?'&':'?')+new URLSearchParams(params);
 function clockLabel(stamp){
  return stamp?new Date(stamp*1000).toLocaleTimeString(dateLocale,{timeZone:'Asia/Amman',hour:'2-digit',minute:'2-digit',hour12:true}):'—';
 }
-function tick(){const t=root.querySelector('.body time');if(t)t.textContent=clockLabel((Date.now()+offset)/1000);}
-function status(r){
+function refreshHome(){
+ if(page==='home'&&!document.hidden&&!busy&&!root.querySelector('dialog'))return run(load);
+}
+let refreshAt=Infinity;
+function tick(){
+ const t=root.querySelector('.body time');
+ if(!t)return;
+ const now=Math.floor((Date.now()+offset)/1000);
+ t.textContent=clockLabel(now);
+ if(now>=refreshAt)refreshHome();
+}
+function status(r,now=state.now){
  if(r.conflict)return 'تعارض يتطلب مراجعة';
  if(r.leave)return 'إجازة معتمدة';
  if(!r.slots.length)return 'لا يوجد دوام';
  if(r.partial)return 'إجازة · '+parts[r.partial];
  if(r.pending)return 'طلب قيد المراجعة';
  if(!r.missing)return 'مكتمل';
+ const last=r.slots.at(-1);
+ if(now>=(last.authorizedFinish||last.finish))return tr('انتهى الدوام','Shift ended');
  if(r.slots.some(s=>s.in&&!s.out))return 'بدأ الدوام';
- return r.slots[0].start>state.now?'قبل الدوام':'لم يسجّل بعد';
+ return (r.slots[0].authorizedStart||r.slots[0].start)>now?'قبل الدوام':'لم يسجّل بعد';
 }
 function summary(r){
  return '<b>'+esc(r.d)+' · '+esc(ui(status(r)))+'</b>'+r.slots.map(s=>'<p>'+tr('المقرر ','Scheduled ')+time(s.start)+' – '+time(s.finish)+'　 '+tr('الفعلي ','Actual ')+time(s.in)+' – '+time(s.out)+'</p>').join('')+'<small>'+tr('العمل ','Worked ')+dur(r.worked)+(r.running?' · '+tr('جارٍ ','In progress ')+dur(r.running):'')+' · '+tr('التأخر ','Late ')+dur(r.late)+' · '+tr('بعد السماح ','After grace period ')+dur(r.beyond)+' · '+tr('الرصيد المحتسب ','Credited ')+dur(r.credit)+' · '+tr('العجز ','Shortfall ')+(r.missing?tr('قيد المراجعة','Under review'):dur(r.deficit))+' · '+tr('إضافي معتمد ','Approved overtime ')+dur(r.approved)+'</small>'+
  (r.permissionStats||[]).map(p=>'<p>'+esc(ui(purposes[p.purpose]))+' · '+tr('المسموح ','Allowed ')+dur(p.allowed)+' · '+tr('الفعلي ','Actual ')+dur(p.actual)+' · '+tr('المحتسب ','Counted ')+dur(p.credited)+' · '+tr('التجاوز ','Excess ')+dur(p.excess)+'</p>').join('')+
  (r.segments?'<p>'+tr('الصباحية ','Morning ')+dur(r.segments.morning)+' · '+tr('المدرسة ','School ')+dur(r.segments.campus)+' · '+tr('المسائية ','Evening ')+dur(r.segments.afternoon)+'</p>':'');
 }
+function actionTitle(a){
+ return a.gps?L(a.key.split('-')[1]):a.key.endsWith('in')?'تسجيل الصعود للحافلة':'تسجيل الوصول للمنزل';
+}
 function home(view=state){
- const r=view.day,a=r.actions[0],s=r.slots[Number(a?.key.split('-')[0]||0)],bus=a&&!a.gps?(a.key.endsWith('in')?s.morning:s.afternoon):(!a&&(s?.morning||s?.afternoon));
- let main='لا يوجد إجراء الآن',op='';
+ const r=view.day,a=r.actions[0],next=r.nextAction,step=a||next,s=r.slots[Number(step?.key.split('-')[0]||0)],bus=step&&!step.gps?(step.key.endsWith('in')?s.morning:s.afternoon):(!step&&(s?.morning||s?.afternoon));
+ let main=status(r,view.now),op='',hint='';
  if(r.conflict)main='تعارض التكليف · راجع المشرف';
  else if(!view.eligible)main='التسجيل غير مفعّل';
  else if(view.device==='unknown'||['expired','rejected','revoked'].includes(view.device)){main='طلب اعتماد هذا المتصفح';op='enroll';}
  else if(view.device!=='approved')main=L(view.device)+' '+esc(view.code);
  else if(a){
-   op='punch';main=a.gps?L(a.key.split('-')[1]):a.key.endsWith('in')?'تسجيل الصعود للحافلة':'تسجيل الوصول للمنزل';
+   op='punch';main=actionTitle(a);
+   if(a.earlyUntil>view.now)hint=tr('سيُحتسب انصرافًا مبكرًا','This will count as early departure');
+   if(a.gps&&a.key.endsWith('-out')&&!s.in){
+     const arrival=r.actions.find(item=>item.gps&&item.key===a.key.replace('-out','-in'));
+     if(arrival)hint=button(actionTitle(arrival),'punch',arrival.key);
+   }
+ }
+ else if(next||r.missedAction){
+   if(next)hint=actionTitle(next)+tr(' متاح من ',' opens at ')+clockLabel(next.opens);
+   if(r.missedAction){
+     const pending=view.requests?.some(q=>q.day===r.d&&q.key===r.missedAction&&q.status==='pending');
+     main=pending?tr('طلب التصحيح قيد المراجعة','Correction under review'):tr('طلب تصحيح · ','Request correction · ')+L(r.missedAction.split('-')[1]);
+     if(!pending)op='missed';
+     if(!hint)hint=tr('انتهت نافذة التسجيل','Recording window closed');
+   }else{main=hint;hint='';}
  }
  return '<div class="greet"><strong>'+(Number(time(view.now).slice(0,2))<12?tr('صباح الخير، ','Good morning, '):tr('مساء الخير، ','Good evening, '))+esc(view.person.name.split(' ')[0])+'</strong><span>'+new Date(view.now*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman',weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
- '<div class="hero"><div class="line"><b>'+icon('school')+(bus?'مرافقة جولة · حافلة '+esc(bus.bus):'دوام المدرسة')+'</b><small>'+status(r)+'</small></div><time dir="ltr"></time><div class="scene '+(bus?'bus':'')+'"></div>'+(op?button(main,op):'<strong>'+main+'</strong>')+'</div>'+
+ '<div class="hero"><div class="line"><b>'+icon('school')+(bus?'مرافقة جولة · حافلة '+esc(bus.bus):'دوام المدرسة')+'</b><small>'+status(r,view.now)+'</small></div><time dir="ltr"></time><div class="scene '+(bus?'bus':'')+'"></div>'+(op?button(main,op):'<strong>'+main+'</strong>')+(hint?'<div class="hint">'+hint+'</div>':'')+'</div>'+
  '<div class="trust"><span>'+(view.device==='approved'?'✓ ':'') +tr('متصفح ','Browser ')+L(view.device)+'</span><span>'+(a&&!a.gps?'إقرار حسب التكليف':'التحقق عند التسجيل')+'</span></div>'+
  card('<b>'+icon('calendar')+' جدول اليوم</b>'+r.slots.map(s=>[[s.morning?'الجولة الصباحية':'بداية الدوام',s.authorizedStart||s.start],...(s.morning?[['بداية المدرسة',s.campusStart]]:[]),...(s.afternoon?[['نهاية المدرسة',s.campusEnd]]:[]),[s.afternoon?'الوصول للمنزل':'نهاية الدوام',s.authorizedFinish||s.finish]].map(([title,t])=>'<div class="line step">'+esc(ui(title))+'<b dir="ltr">'+clockLabel(t)+'</b></div>').join('')).join('')+(!s?tr(' · لا يوجد جدول',' · No schedule'):''))+
  (r.partial?card('إجازة معتمدة · '+esc(parts[r.partial])):'')+
@@ -405,8 +434,14 @@ function validateModel(){
  if(c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
 }
 async function load(){
- state=await api(query('state',page==='history'||page==='requests'?{day:date||state.today,month:1}:{}));
+ refreshAt=Infinity;
+ state=await api(query('state',page==='history'||page==='requests'?{day:date||state.today,month:1}:{_ts:Date.now()}));
  offset=state.now*1000-Date.now();
+ if(page==='home'&&state.day){
+   const a=state.day.actions[0];
+   refreshAt=Math.min(state.day.nextAction?.opens??Infinity,a?.earlyUntil>state.now?a.earlyUntil:Infinity,
+     ...state.day.actions.map(item=>(item.closes??Infinity)+1));
+ }
  date=date||state.today;
  const available=Object.keys(tabs).filter(k=>k==='settings'?['configure','manage_sites','manage_schedules'].every(has):k==='monitor'?['view','review','transport','manage_browsers','leave','overtime','final_reports'].some(has):state.person);
  if(!oaPortal.admin&&!state.person&&page==='home'){
@@ -464,8 +499,10 @@ function request(type,e='',ref='',key='0-in'){
    return 'تم استلام الطلب · '+(Array.isArray(result)?result.join('، '):result);
  });
 }
-async function punch(){
- const a=state.day.actions[0],attempt=await api('begin',{day:state.day.d,key:a.key});
+async function punch(key){
+ const a=key?state.day.actions.find(item=>item.key===key):state.day.actions[0];
+ if(a.earlyUntil>(Date.now()+offset)/1000&&!confirm(tr('لم ينتهِ الدوام بعد. هل تريد تسجيل انصرافك النهائي الآن؟','Your shift has not ended. Clock out for the day now?')))return;
+ const attempt=await api('begin',{day:state.day.d,key:a.key});
  let reading;
  if(attempt.gps&&navigator.geolocation)reading=await new Promise(resolve=>navigator.geolocation.getCurrentPosition(p=>resolve({lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy,timestamp:p.timestamp}),()=>resolve(null),{maximumAge:0,timeout:12000,enableHighAccuracy:true}));
  const result=await api('verify',{token:attempt.token,reading});
@@ -525,7 +562,10 @@ root.onclick=ev=>{
  case 'logout':location.assign(oaPortal.logout);return;
  case 'print':window.print();return;
  case 'export':return download();
- case 'punch':return punch();
+ case 'punch':
+   try{return await punch(value);}
+   catch(error){if(error.status===409)await load();throw error;}
+ case 'missed':return request('correction','','',state.day.missedAction);
  case 'enroll':await api('enroll',{});break;
  case 'form':return request(value);
  case 'correct':return request('correction',e);
@@ -635,6 +675,8 @@ root.oninput=ev=>{
  if(ev.target.id==='personSearch')root.querySelectorAll('.people label').forEach(el=>el.hidden=!el.textContent.includes(ev.target.value));
  if(ev.target.id==='oafilter')filterReport();};
 setInterval(tick,1000);
+document.addEventListener('visibilitychange',refreshHome);
+window.addEventListener('pageshow',ev=>{if(ev.persisted)refreshHome();});
 setInterval(()=>{if((page==='home'||(page==='monitor'&&date===state.today&&area==='staff'&&!search&&kind==='all'&&!root.querySelector('.monitor input:focus,.monitor select:focus,.monitor button:focus-visible')))&&!document.hidden&&!root.querySelector('dialog'))run(load);},60000);
 run(load);
 })();

@@ -111,7 +111,8 @@ function period($e,$d){return last(rows('period',$e,substr($d,0,7).'-01',substr(
 function editable($e,$d){
     check(in_array(period($e,$d)['stage']??'open',['open','reopen'],true),'الفترة قيد الاعتماد أو مغلقة',409);
 }
-function day($c,$e,$d){
+function day($c,$e,$d,?int $now=null){
+    $now??=time();
     $state=period($e,$d);
     if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
     $c=workPolicy($c,$d);
@@ -148,7 +149,7 @@ function day($c,$e,$d){
     }
     $permissionStats=[];$segments=null;$stops=[];
     $running=$settled=$required=$worked=$late=$beyond=$early=$missing=$credit=0;
-    $actions=[];
+    $actions=[];$nextAction=$missedAction=null;
     foreach($slots as $i=>&$s){
         if($leave||$partial){
             $s['start']=$s['campusStart'];$s['finish']=$s['campusEnd'];
@@ -216,22 +217,33 @@ function day($c,$e,$d){
             if($in>=$out)$conflict=true;
             $worked+=max(0,$out-$in-$away);
         }
-        if($in&&!$out&&time()<$b){
-            $running+=max(0,($x&&!$y?$x:time())-$in-$away);
+        if($in&&!$out&&$now<$b){
+            $running+=max(0,($x&&!$y?$x:$now)-$in-$away);
         }
-        if($out||time()>=$b)$settled+=max(0,$s['finish']-$s['start']);
+        if($out||$now>=$b)$settled+=max(0,$s['finish']-$s['start']);
         foreach($steps as $key=>[$due,$bus]){
             $id="$i-$key";
             if(isset($events[$id]))continue;
             $missing++;
-            if($key==='in'&&$out)continue;
-            if($key==='out'&&(!$in&&time()<$b-$c['early']*60))continue;
+            if($key==='in'&&$out){$missedAction??=$id;continue;}
             if($key==='out'&&isset($events["$i-exit"])&&!isset($events["$i-return"]))continue;
             if(in_array($key,['exit','return'])&&(!$in||$out||($key==='return'&&!isset($events["$i-exit"]))))continue;
             if($key==='exit'&&isset($events["$i-return"]))continue;
             $window=($bus?$s[$key==='in'?'morning':'afternoon']['window']:$c['window'])*60;
-            if(time()>=$due-$window&&time()<=$due+$window)
-                $actions[]=['key'=>$id,'due'=>$due,'gps'=>!$bus,'site'=>$s['site']];
+            $opens=$due-$window;
+            $closes=$due+$window;
+            // Keep campus punches available during the shift. Escort and permission
+            // taps retain their own windows, including on mixed school/bus days.
+            if($key==='in'&&!$bus)$closes=min($b,$s['campusEnd'])-1;
+            if($key==='out'){
+                if(!$in)$opens=max($opens,$b-$c['early']*60);
+                elseif(!$bus)$opens=max($in+1,min($opens,max($a,$s['campusStart'])));
+            }
+            $action=['key'=>$id,'due'=>$due,'gps'=>!$bus,'site'=>$s['site'],'opens'=>$opens,'closes'=>$closes];
+            if($key==='out'&&!$bus&&$in)$action['earlyUntil']=$b-$c['early']*60;
+            if($now>$closes)$missedAction??=$id;
+            elseif($now>=$opens)$actions[]=$action;
+            elseif(!$nextAction||$opens<$nextAction['opens'])$nextAction=$action;
         }
     }
     unset($s);
@@ -239,10 +251,11 @@ function day($c,$e,$d){
         if(!isset($slots[(int)explode('-',$eventKey)[0]]))$conflict=true;
     }
     if($leave){$credit=$required;if($events)$conflict=true;}
-    if($conflict)$actions=[];
-    usort($actions,fn($x,$y)=>abs(time()-$x['due'])<=>abs(time()-$y['due']));
+    if($conflict){$actions=[];$nextAction=$missedAction=null;}
+    // A scheduled permission takes precedence over an early final checkout.
+    usort($actions,fn($x,$y)=>[($x['earlyUntil']??0)>$now,abs($now-$x['due'])]<=>[($y['earlyUntil']??0)>$now,abs($now-$y['due'])]);
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    return compact('permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    return compact('permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
 }
