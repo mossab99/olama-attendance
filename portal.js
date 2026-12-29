@@ -2,11 +2,15 @@
 'use strict';
 const root=document.getElementById('oa');
 if(!root)return;
+const ui=text=>window.olamaLocale?.translate?.(text) ?? text;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const tr=(ar,en)=>oaPortal.language==='en'?en:ar;
+const leaveLabel=k=>k==='annual'?tr('إجازة سنوية','Annual leave'):ui(k);
+const dateLocale=tr('ar-JO','en-GB');
 const time=t=>t?new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'Asia/Amman',hour:'2-digit',minute:'2-digit'}):'—';
 const dur=t=>Math.floor(t/3600)+':'+String(Math.floor(t/60)%60).padStart(2,'0');
 const labels={recommended:'توصية',morning:'صباحية',afternoon:'مسائية',in:'تسجيل الحضور',out:'تسجيل الانصراف',exit:'بدء المغادرة',return:'تسجيل العودة',pending:'قيد المراجعة',approved:'معتمد',rejected:'مرفوض',unknown:'غير مسجل',suspended:'موقوف',revoked:'ملغى',expired:'منتهي',withdrawn:'مسحوب',cancelled:'ملغى',leave:'إجازة',permission:'مغادرة',correction:'تصحيح',overtime:'وقت إضافي',open:'مفتوح',prepare:'تحضير',approve:'اعتماد',close:'إقفال',reopen:'إعادة فتح',inside:'تم التسجيل',escort:'تم تسجيل إقرار المرافقة',outside:'خارج نطاق المدرسة',boundary:'قرب حدود المدرسة',invalid:'تعذر تحديد الموقع',inaccurate:'دقة الموقع غير كافية',stale:'قراءة قديمة'};
-const L=k=>labels[k]||esc(k);
+const L=k=>labels[k]?esc(ui(labels[k])):esc(k);
 const icons={home:'M3 10L12 2 21 10V21H15V14H9V21H3Z',clock:'M12 3A9 9 0 1 0 12.1 3M12 7V12L16 15',file:'M5 4H19V22H5ZM9 2H15V6H9ZM9 11H15M9 16H15',user:'M12 2A4 4 0 1 0 12.1 2M4 21Q4 13 12 13T20 21Z',calendar:'M3 5H21V21H3ZM3 10H21M7 2V7M17 2V7',pen:'M3 21L4 16 17 3 21 7 8 20ZM14 6L18 10',bell:'M3 18Q6 15 6 9A6 6 0 0 1 18 9Q18 15 21 18ZM10 21H14',school:'M2 21H22M5 21V10L12 5 19 10V21M10 21V15H14V21M12 5V1H17V4H12'};
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>';
 const button=(text,op,data='',cls='')=>'<button type="button" class="'+cls+'" data-op="'+op+'" data-value="'+esc(data)+'">'+text+'</button>';
@@ -29,8 +33,7 @@ async function api(path,data){
 }
 const query=(path,params)=>path+(oaPortal.url.includes('?')?'&':'?')+new URLSearchParams(params);
 function clockLabel(stamp){
- const [hour,minute]=time(stamp).split(':');
- return String(+hour%12||12).padStart(2,'0')+':'+minute+' '+(+hour<12?'ص':'م');
+ return stamp?new Date(stamp*1000).toLocaleTimeString(dateLocale,{timeZone:'Asia/Amman',hour:'2-digit',minute:'2-digit',hour12:true}):'—';
 }
 function tick(){const t=root.querySelector('.body time');if(t)t.textContent=clockLabel((Date.now()+offset)/1000);}
 function status(r){
@@ -44,9 +47,9 @@ function status(r){
  return r.slots[0].start>state.now?'قبل الدوام':'لم يسجّل بعد';
 }
 function summary(r){
- return '<b>'+esc(r.d)+' · '+status(r)+'</b>'+r.slots.map(s=>'<p>المقرر '+time(s.start)+' – '+time(s.finish)+'　 الفعلي '+time(s.in)+' – '+time(s.out)+'</p>').join('')+'<small>العمل '+dur(r.worked)+(r.running?' · جارٍ '+dur(r.running):'')+' · التأخر '+dur(r.late)+' · بعد السماح '+dur(r.beyond)+' · الرصيد المحتسب '+dur(r.credit)+' · العجز '+(r.missing?'قيد المراجعة':dur(r.deficit))+' · إضافي معتمد '+dur(r.approved)+'</small>'+
- (r.permissionStats||[]).map(p=>'<p>'+esc(purposes[p.purpose])+' · المسموح '+dur(p.allowed)+' · الفعلي '+dur(p.actual)+' · المحتسب '+dur(p.credited)+' · التجاوز '+dur(p.excess)+'</p>').join('')+
- (r.segments?'<p>الصباحية '+dur(r.segments.morning)+' · المدرسة '+dur(r.segments.campus)+' · المسائية '+dur(r.segments.afternoon)+'</p>':'');
+ return '<b>'+esc(r.d)+' · '+esc(ui(status(r)))+'</b>'+r.slots.map(s=>'<p>'+tr('المقرر ','Scheduled ')+time(s.start)+' – '+time(s.finish)+'　 '+tr('الفعلي ','Actual ')+time(s.in)+' – '+time(s.out)+'</p>').join('')+'<small>'+tr('العمل ','Worked ')+dur(r.worked)+(r.running?' · '+tr('جارٍ ','In progress ')+dur(r.running):'')+' · '+tr('التأخر ','Late ')+dur(r.late)+' · '+tr('بعد السماح ','After grace period ')+dur(r.beyond)+' · '+tr('الرصيد المحتسب ','Credited ')+dur(r.credit)+' · '+tr('العجز ','Shortfall ')+(r.missing?tr('قيد المراجعة','Under review'):dur(r.deficit))+' · '+tr('إضافي معتمد ','Approved overtime ')+dur(r.approved)+'</small>'+
+ (r.permissionStats||[]).map(p=>'<p>'+esc(ui(purposes[p.purpose]))+' · '+tr('المسموح ','Allowed ')+dur(p.allowed)+' · '+tr('الفعلي ','Actual ')+dur(p.actual)+' · '+tr('المحتسب ','Counted ')+dur(p.credited)+' · '+tr('التجاوز ','Excess ')+dur(p.excess)+'</p>').join('')+
+ (r.segments?'<p>'+tr('الصباحية ','Morning ')+dur(r.segments.morning)+' · '+tr('المدرسة ','School ')+dur(r.segments.campus)+' · '+tr('المسائية ','Evening ')+dur(r.segments.afternoon)+'</p>':'');
 }
 function home(view=state){
  const r=view.day,a=r.actions[0],s=r.slots[Number(a?.key.split('-')[0]||0)],bus=a&&!a.gps?(a.key.endsWith('in')?s.morning:s.afternoon):(!a&&(s?.morning||s?.afternoon));
@@ -58,10 +61,10 @@ function home(view=state){
  else if(a){
    op='punch';main=a.gps?L(a.key.split('-')[1]):a.key.endsWith('in')?'تسجيل الصعود للحافلة':'تسجيل الوصول للمنزل';
  }
- return '<div class="greet"><strong>'+(Number(time(view.now).slice(0,2))<12?'صباح الخير، ':'مساء الخير، ')+esc(view.person.name.split(' ')[0])+'</strong><span>'+new Date(view.now*1000).toLocaleDateString('ar-JO',{timeZone:'Asia/Amman',weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
+ return '<div class="greet"><strong>'+(Number(time(view.now).slice(0,2))<12?tr('صباح الخير، ','Good morning, '):tr('مساء الخير، ','Good evening, '))+esc(view.person.name.split(' ')[0])+'</strong><span>'+new Date(view.now*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman',weekday:'long',day:'numeric',month:'long'})+'</span></div>'+
  '<div class="hero"><div class="line"><b>'+icon('school')+(bus?'مرافقة جولة · حافلة '+esc(bus.bus):'دوام المدرسة')+'</b><small>'+status(r)+'</small></div><time dir="ltr"></time><div class="scene '+(bus?'bus':'')+'"></div>'+(op?button(main,op):'<strong>'+main+'</strong>')+'</div>'+
- '<div class="trust"><span>'+(view.device==='approved'?'✓ ':'')+'متصفح '+L(view.device)+'</span><span>'+(a&&!a.gps?'إقرار حسب التكليف':'التحقق عند التسجيل')+'</span></div>'+
- card('<b>'+icon('calendar')+' جدول اليوم</b>'+r.slots.map(s=>[[s.morning?'الجولة الصباحية':'بداية الدوام',s.authorizedStart||s.start],...(s.morning?[['بداية المدرسة',s.campusStart]]:[]),...(s.afternoon?[['نهاية المدرسة',s.campusEnd]]:[]),[s.afternoon?'الوصول للمنزل':'نهاية الدوام',s.authorizedFinish||s.finish]].map(([title,t])=>'<div class="line step">'+title+'<b dir="ltr">'+clockLabel(t)+'</b></div>').join('')).join('')+(!s?' · لا يوجد جدول':''))+
+ '<div class="trust"><span>'+(view.device==='approved'?'✓ ':'') +tr('متصفح ','Browser ')+L(view.device)+'</span><span>'+(a&&!a.gps?'إقرار حسب التكليف':'التحقق عند التسجيل')+'</span></div>'+
+ card('<b>'+icon('calendar')+' جدول اليوم</b>'+r.slots.map(s=>[[s.morning?'الجولة الصباحية':'بداية الدوام',s.authorizedStart||s.start],...(s.morning?[['بداية المدرسة',s.campusStart]]:[]),...(s.afternoon?[['نهاية المدرسة',s.campusEnd]]:[]),[s.afternoon?'الوصول للمنزل':'نهاية الدوام',s.authorizedFinish||s.finish]].map(([title,t])=>'<div class="line step">'+esc(ui(title))+'<b dir="ltr">'+clockLabel(t)+'</b></div>').join('')).join('')+(!s?tr(' · لا يوجد جدول',' · No schedule'):''))+
  (r.partial?card('إجازة معتمدة · '+esc(parts[r.partial])):'')+
  (s?.morning||s?.afternoon?'<div class="rounds">'+[s.morning,s.afternoon].map((t,i)=>t?'<span>'+L(i?'afternoon':'morning')+' · حافلة '+esc(t.bus)+' · جولة '+esc(t.round)+(t.replacement?' · بديل':'')+'</span>':'').join('')+'</div>':'')+
  (s?.in||s?.out?'<p>التسجيل الفعلي · '+time(s.in)+' — '+time(s.out)+'</p>':'')+
@@ -80,7 +83,7 @@ function policyEditor(c){
    const r=c.leaveRules?.[balanceUser]?.[k]||{};
    const num=(title,key,v,max=366,step=1)=>input(title,key+i,'number',v,'min="0" step="'+step+'" max="'+max+'"');
    const toggle=(label,key)=>'<label><input type="checkbox" name="'+key+i+'" '+(r[key]?'checked':'')+'>'+label+'</label>';
-   return '<details><summary>'+esc(k)+' · '+n+' يوم</summary><div class="pair">'+
+   return '<details><summary>'+esc(leaveLabel(k))+' · '+n+tr(' يوم',' days')+'</summary><div class="pair">'+
     num('الرصيد الافتتاحي','balance',n)+num('المكتسب شهرياً','monthly',r.monthly??0,31,.5)+
     num('سنة الترحيل','carryYear',r.carryYear??Number(state.today.slice(0,4)),2200)+num('المرحل لهذا العام','carry',r.carry??0,366,.5)+num('آخر شهر لاستخدام المرحّل','expires',r.expires??12,12)+
     optional('بداية الأهلية','eligible'+i,r.eligible)+optional('نهاية الأهلية','until'+i,r.until)+
@@ -103,16 +106,16 @@ function collectPolicies(c,data){
  });
 }
 function balances(data,e=''){
- return Object.entries(data).map(([k,b],i)=>card('<div class="line"><b>'+esc(k)+'</b><span class="badge">'+(b.classification==='duty'?'مهمة رسمية':'متاح '+b.available+' يوم')+'</span></div>'+
- '<p>افتتاحي '+b.opening+' · مكتسب '+b.earned+' · مرحّل '+b.carry+' · منتهي '+b.expired+' · تسويات '+b.adjusted+'</p><small>محجوز '+b.pending+' · مستخدم '+b.approved+'</small>'+
+ return Object.entries(data).map(([k,b],i)=>card('<div class="line"><b>'+esc(leaveLabel(k))+'</b><span class="badge">'+(b.classification==='duty'?'مهمة رسمية':tr('متاح '+b.available+' يوم',b.available+' days available'))+'</span></div>'+
+ '<p>'+tr('افتتاحي ','Opening ')+b.opening+' · '+tr('مكتسب ','Earned ')+b.earned+' · '+tr('مرحّل ','Carried over ')+b.carry+' · '+tr('منتهي ','Expired ')+b.expired+' · '+tr('تسويات ','Adjustments ')+b.adjusted+'</p><small>'+tr('محجوز ','Reserved ')+b.pending+' · '+tr('مستخدم ','Used ')+b.approved+'</small>'+
  (e?button('تسوية الرصيد','adjust',e+'|'+i):''))).join('')||'<p>لم تُحدّد أرصدة. راجع شؤون الموظفين.</p>';
 }
 function transportBoard(){
  if(!has('transport'))return '';
  const trips=report.board||[];
  return '<details open><summary>مرافقات الجولات · '+trips.length+'</summary><p>تعديلات الدوام فقط · لا تغيّر سجلات النقل.</p>'+button('سجل الجولات الشهري','rounds')+
- trips.map(t=>card('<div class="line"><b>حافلة '+esc(t.bus)+' · '+L(t.direction)+' · جولة '+esc(t.round)+'</b><span class="badge">'+esc(t.status)+'</span></div><p>'+esc(t.name)+(t.driver?' · السائق '+esc(t.driver):'')+(t.replacement?' · بديل':'')+(t.source==='manual'?' · يدوي':'')+' · المقرر '+esc(t.clock)+' · الفعلي '+time(t.actual)+(t.actual?' · الفرق '+t.variance+' د':'')+'</p>'+
- (t.segments?'<p>المرافقة '+dur(t.segments.morning+t.segments.afternoon)+' · المدرسة '+dur(t.segments.campus)+'</p>':'<p>مدة المرافقة الفعلية غير مؤكدة</p>')+
+ trips.map(t=>card('<div class="line"><b>حافلة '+esc(t.bus)+' · '+L(t.direction)+' · جولة '+esc(t.round)+'</b><span class="badge">'+esc(t.status)+'</span></div><p>'+esc(t.name)+(t.driver?' · السائق '+esc(t.driver):'')+(t.replacement?' · بديل':'')+(t.source==='manual'?' · يدوي':'')+' · '+tr('المقرر ','Scheduled ')+esc(t.clock)+' · '+tr('الفعلي ','Actual ')+time(t.actual)+(t.actual?' · الفرق '+t.variance+' د':'')+'</p>'+
+ (t.segments?'<p>المرافقة '+dur(t.segments.morning+t.segments.afternoon)+' · '+tr('المدرسة ','School ')+dur(t.segments.campus)+'</p>':'<p>مدة المرافقة الفعلية غير مؤكدة</p>')+
  (date<=state.today?button((t.direction==='morning'?'تأكيد الوصول للمدرسة':'تأكيد مغادرة المدرسة')+(t.confirmed?' · '+time(t.confirmed):''),'milestone',t.id):'')+
  (!t.actual&&date>=state.today?button('استبدال اليوم','replace',t.id)+button('إلغاء اليوم','cancel',t.id)+(t.series?button('إلغاء بقية التكرار','cancelSeries',t.id):''):''))).join('')+'</details>';
 }
@@ -148,14 +151,14 @@ function req(r,admin=false){
  '<p>#'+esc(r.id)+' · '+esc(r.day)+' · '+(r.type==='leave'?(r.batch&&r.from!==r.until?'('+esc(r.from)+' — '+esc(r.until)+') ':'')+esc(parts[r.part||'full'])+' · '+esc(kinds[r.classification]||''):r.key?L(r.key.split('-')[1])+' '+time(r.effective):r.start?time(r.start)+' – '+time(r.finish):esc(r.minutes))+'</p>'+
  (pending&&r.deadline<state.now?'<strong class="urgent">تجاوز مهلة المراجعة</strong>':'')+
  '<p>'+esc(r.reason)+'</p>'+(r.evidence?button('تنزيل الوثيقة','evidence',key):'')+
- (r.history||[]).map(h=>'<p>'+L(h.status)+' · '+new Date(h.stamp*1000).toLocaleDateString('ar-JO')+' · '+esc(h.reason)+'</p>').join('')+
+ (r.history||[]).map(h=>'<p>'+L(h.status)+' · '+new Date(h.stamp*1000).toLocaleDateString(dateLocale)+' · '+esc(h.reason)+'</p>').join('')+
  (admin?(pending?(needs?(has('review')?decision('recommended','توصية'):''):decision('approved','اعتماد'))+(mayDecide?decision('rejected','رفض'):''):r.status==='approved'?decision('cancelled','إلغاء'):''):pending?decision('withdrawn','سحب'):''));
 }
 const datePicker=()=>'<input aria-label="التاريخ" type="date" id="oadate" value="'+esc(date)+'">';
 function month(rows){
  if(!rows.length)return '';
  const total=k=>dur(rows.reduce((t,r)=>t+r[k],0));
- return card('<b>ملخص الشهر</b><p>أيام الدوام '+rows.filter(r=>r.slots.length&&!r.leave).length+' · أيام العمل المسجلة '+rows.filter(r=>r.worked).length+' · إجازة '+rows.filter(r=>r.leave).length+'</p><p>العمل '+total('worked')+' · بعد السماح '+total('beyond')+' · إضافي معتمد '+total('approved')+'</p><div class="matrix">'+rows.map(r=>'<a href="#oa-'+r.d+'" title="'+status(r)+'" class="'+(r.conflict||r.pending?'warn':r.leave?'vac':r.worked?'done':'')+'">'+Number(r.d.slice(-2))+'</a>').join('')+'</div>')+
+ return card('<b>ملخص الشهر</b><p>أيام الدوام '+rows.filter(r=>r.slots.length&&!r.leave).length+' · أيام العمل المسجلة '+rows.filter(r=>r.worked).length+' · إجازة '+rows.filter(r=>r.leave).length+'</p><p>'+tr('العمل ','Worked ')+total('worked')+' · '+tr('بعد السماح ','After grace period ')+total('beyond')+' · '+tr('إضافي معتمد ','Approved overtime ')+total('approved')+'</p><div class="matrix">'+rows.map(r=>'<a href="#oa-'+r.d+'" title="'+status(r)+'" class="'+(r.conflict||r.pending?'warn':r.leave?'vac':r.worked?'done':'')+'">'+Number(r.d.slice(-2))+'</a>').join('')+'</div>')+
  rows.map(r=>'<div id="oa-'+r.d+'">'+card(summary(r))+'</div>').join('');
 }
 let area='staff', search='', kind='all', sheetPage=0;
@@ -202,7 +205,7 @@ function monitor(){
  <div class="mbar"><h2>متابعة الدوام</h2><div class="mtools">${datePicker()}${button('تحديث','reload')}</div></div>
  <div class="mlinks">${links.map(([id,label,,n])=>button(label+(n?' <span>'+n+'</span>':''),'area',id,id===area?'current':'')).join('')}</div>
  ${urgent&&has('transport')&&area!=='board'?button('جولات تحتاج إلى متابعة فورية · '+urgent,'area','board','urgent'):''}
- ${daily?`<div class="mstats"><div class="mrate"><span>نسبة الحضور</span><strong>${rate===null?'—':rate+'%'}</strong><progress max="100" value="${rate||0}"></progress><small>${rate===null?'لا يوجد دوام مستحق':report.arrived+' من أصل '+report.due+' حتى الآن'}</small></div>${metrics.map(([id,label,color])=>button('<span>'+label+'</span><strong>'+counts.filter(f=>f[id]).length+'</strong><small>عرض الأسماء ←</small>','metric',id,color)).join('')}</div>`:''}
+ ${daily?`<div class="mstats"><div class="mrate"><span>نسبة الحضور</span><strong>${rate===null?'—':rate+'%'}</strong><progress max="100" value="${rate||0}"></progress><small>${rate===null?'لا يوجد دوام مستحق':report.arrived+tr(' من أصل ',' of ')+report.due+tr(' حتى الآن',' so far')}</small></div>${metrics.map(([id,label,color])=>button('<span>'+label+'</span><strong>'+counts.filter(f=>f[id]).length+'</strong><small>عرض الأسماء ←</small>','metric',id,color)).join('')}</div>`:''}
  <div class="mpanel"><div class="mbar">
  ${area==='board'?'':`<input type="search" id="oafilter" aria-label="بحث بالاسم أو الرقم" placeholder="${area==='morning'?'بحث بالاسم':'بحث بالاسم أو الرقم'}" value="${esc(search)}">`}
  ${daily?selectField('<span class="sr">الحالة</span>','reportType',Object.entries(reportTypes),kind)+button('تحتاج متابعة · '+counts.filter(f=>f.attention).length,'metric','attention','attention'):''}
@@ -227,16 +230,16 @@ function staffTable(items){
  const [color,label]=dayLabel(r);
  const s=r.slots.find(s=>!s.in&&(s.authorizedStart||s.start)<=report.cutoff)||r.slots.find(s=>s.in&&!s.out)||r.slots.find(s=>!s.in)||r.slots.at(-1);
  cells=`<td class="shift"><bdi>${s?time(s.authorizedStart||s.start)+' – '+time(s.authorizedFinish||s.finish):'—'}</bdi>${r.slots.length>1?' ('+r.slots.length+')':''}</td>
- <td class="punch" data-title="دخول">${time(s?.in)}</td><td class="punch" data-title="خروج">${time(s?.out)}</td>
- <td class="condition"><span class="pill ${color}">${label}</span></td>`;
- }else if(has('final_reports'))cells=['worked','deficit','approved'].map((k,i)=>'<td class="punch" data-title="'+headers[i+1]+'">'+(t?dur(t[k]):'—')+'</td>').join('');
+ <td class="punch" data-title="${tr('دخول','Clock in')}">${time(s?.in)}</td><td class="punch" data-title="${tr('خروج','Clock out')}">${time(s?.out)}</td>
+ <td class="condition"><span class="pill ${color}">${esc(ui(label))}</span></td>`;
+ }else if(has('final_reports'))cells=['worked','deficit','approved'].map((k,i)=>'<td class="punch" data-title="'+esc(ui(headers[i+1]))+'">'+(t?dur(t[k]):'—')+'</td>').join('');
  return `<tr><th scope="row">${esc(u.name)} <small dir="ltr">#${esc(u.eid)}</small></th>${cells}<td class="more">${button('تفاصيل<span class="sr"> '+esc(u.name)+'</span>','staffInfo',u.eid)}</td></tr>`;
  }).join('')}</tbody></table>`;
 }
 function itemHtml(u){
  switch(area){
  case 'queue':return req(u,true);
- case 'devices':return card('<div class="line"><b>'+esc(u.name)+'</b>'+L(u.status)+'</div>'+new Date(u.stamp*1000).toLocaleDateString('ar-JO')+' '+({pending:['approved','rejected'],approved:['suspended','revoked'],suspended:['revoked']}[u.status]||[]).map(v=>button(L(v),'browser',u.eid+'|'+u.ref+'|'+v)).join(''));
+ case 'devices':return card('<div class="line"><b>'+esc(u.name)+'</b>'+L(u.status)+'</div>'+new Date(u.stamp*1000).toLocaleDateString(dateLocale)+' '+({pending:['approved','rejected'],approved:['suspended','revoked'],suspended:['revoked']}[u.status]||[]).map(v=>button(L(v),'browser',u.eid+'|'+u.ref+'|'+v)).join(''));
  case 'accounts':return '<details><summary>'+esc(u.name)+'</summary>'+button('حركات الرصيد','ledger',u.eid)+balances(u.balance,u.eid)+'</details>';
  case 'morning':return card(esc(u.name)+' · '+({present:'حضور',missing:'غير مؤكد',boarding:'صعود غير مسجل',leave:'إجازة',late:'متأخر'})[u.group]);
  case 'audit':return card(esc(u.name)+' · '+time(u.stamp)+' · '+esc(u.kind)+' #'+u.id+' · '+esc(u.actor)+' '+L(u.status||u.outcome));
@@ -250,12 +253,12 @@ function renderList(printing=false){
  sheetPage=Math.min(sheetPage,Math.max(0,Math.ceil(total/pageSize)-1));
  const start=printing?0:sheetPage*pageSize;
  const items=printing?all:all.slice(start,start+pageSize);
- const note={staff:has('view')?'آخر تحديث '+time(report.cutoff)+(report.later?' · فترات لاحقة فائتة '+report.later:''):'',queue:'طلبات التاريخ المحدد والمعلّقة من جميع الأيام',morning:'التقرير المحفوظ · 08:00'}[area]||'';
+ const note={staff:has('view')?tr('آخر تحديث ','Last updated ')+time(report.cutoff)+(report.later?tr(' · فترات لاحقة فائتة ',' · Later missed periods ')+report.later:''):'',queue:'طلبات التاريخ المحدد والمعلّقة من جميع الأيام',morning:'التقرير المحفوظ · 08:00'}[area]||'';
  const filtered=kind!=='all'||search;
- const count=total?(start+1)+' – '+(start+items.length)+' من '+total:'0 نتائج';
+ const count=total?(start+1)+' – '+(start+items.length)+tr(' من ',' of ')+total:'0 نتائج';
  target.innerHTML=(printing?'<h3>'+esc(root.querySelector('.mlinks .current').textContent)+' · '+esc(date)+' · '+esc(reportTypes[kind])+' '+esc(search)+'</h3>':'')+'<div class="mbar minfo"><span role="status">'+count+'</span>'+note+(filtered?button('مسح الفلاتر','resetList'):'')+(area==='morning'?button('عرض تقرير 08:00','digest'):'')+'</div>'+
  (items.length?(area==='staff'?staffTable(items):items.map(itemHtml).join('')):'<p class="mempty">'+(filtered?'لا توجد نتائج مطابقة.':area==='morning'?'لا يوجد تقرير محفوظ لهذا الحساب في التاريخ المحدد.':'لا توجد سجلات لعرضها.')+'</p>')+
- (total>pageSize&&!printing?'<div class="mpages">'+(start?button('السابق','turn',sheetPage-1):'')+' صفحة '+(sheetPage+1)+' من '+Math.ceil(total/pageSize)+' '+(start+pageSize<total?button('التالي','turn',sheetPage+1):'')+'</div>':'');
+ (total>pageSize&&!printing?'<div class="mpages">'+(start?button('السابق','turn',sheetPage-1):'')+tr(' صفحة ',' Page ')+(sheetPage+1)+tr(' من ',' of ')+Math.ceil(total/pageSize)+' '+(start+pageSize<total?button('التالي','turn',sheetPage+1):'')+'</div>':'');
  root.querySelectorAll('[data-op=metric]').forEach(b=>b.setAttribute('aria-pressed',String(kind===b.dataset.value)));
 }
 function filterReport(){
@@ -293,7 +296,7 @@ function initModel(){
  for(const k of ['sites','scope','balances'])model[k]={...model[k]};
  model.sites.school={radius:100,accuracy:35,...model.sites.school,...settings.campus};
  if(!model.plans.length)model.plans.push(newPlan());
- model.plans.forEach((p,i)=>p.name??='جدول '+(i+1));selectedPlan=0;scopeUser=String(settings.staff[0]?.uid||'');balanceUser=settings.staff[0]?.eid||'';
+ model.plans.forEach((p,i)=>p.name??=tr('جدول ','Schedule ')+(i+1));selectedPlan=0;scopeUser=String(settings.staff[0]?.uid||'');balanceUser=settings.staff[0]?.eid||'';
 }
 function selectField(label,name,options,value){
  return '<label>'+label+'<select name="'+name+'">'+options.map(([k,v])=>'<option value="'+esc(k)+'" '+(String(value)===String(k)?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
@@ -326,14 +329,14 @@ function recipientPanel(){
  return '<p>يُعرض تقرير الساعة 08:00 بتوقيت عمّان للمستلمين المحددين داخل المنصة. اترك القائمة فارغة لإيقافه.</p>'+
  recipientWarning(invalid)+button('تحديث الصلاحيات','refreshRecipients')+
  (invalid.length?button('إزالة غير المؤهلين من التقرير','removeRecipients'):'')+
- '<h3>المستلمون المؤهلون ('+eligible.length+')</h3>'+
+ '<h3>'+tr('المستلمون المؤهلون (','Eligible recipients (')+eligible.length+')</h3>'+
  (eligible.length?people(model.digest||[],eligible):'<p>لا يوجد مستلمون مؤهلون حالياً.</p>')+
- list('بلا صلاحية متابعة الدوام في Olama Users',missing)+list('بلا نطاق متابعة في الخطوة 5',unscoped);
+ list(tr('بلا صلاحية متابعة الدوام في إدارة المستخدمين','No attendance monitoring permission in User access'),missing)+list('بلا نطاق متابعة في الخطوة 5',unscoped);
 }
 function recipientReview(){
  const {eligible,invalid}=recipientGroups();
  const names=eligible.filter(u=>model.digest?.includes(u.eid)).map(u=>esc(u.name)+' ('+esc(u.eid)+')');
- return '<p>مستلمو التقرير الصباحي · '+names.length+'</p><p>'+names.join('، ')+'</p>'+
+ return '<p>'+tr('مستلمو التقرير الصباحي · ','Morning report recipients · ')+names.length+'</p><p>'+names.join('، ')+'</p>'+
  recipientWarning(invalid)+(invalid.length?button('مراجعة المستلمين','panel',6):'');
 }
 async function refreshRecipients(){
@@ -349,16 +352,16 @@ function fields(){
  switch(panel){
  case 0:return selectField('حالة التسجيل عند النشر','mode',Object.entries(modes),c.mode)+
  '<div class="campus">'+icon('school')+' <b>أكاديمية علماء المستقبل</b><p>موقع المدرسة الثابت</p><bdi dir="ltr">'+esc(site.lat)+', '+esc(site.lng)+'</bdi></div><div class="pair">'+num('نصف القطر بالمتر','radius',site.radius,5000,1)+num('أقصى خطأ بالمتر','accuracy',site.accuracy,500,1)+'</div>';
- case 1:return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||'جدول '+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length>1?button('حذف الجدول','removePlan'):'')+
- '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||'جدول '+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
+ case 1:return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length>1?button('حذف الجدول','removePlan'):'')+
+ '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||tr('جدول ','Schedule ')+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
  '<div class="days">'+['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'].map((n,i)=>'<label><input type="checkbox" name="weekday" value="'+i+'" '+(p.days.includes(i)?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
  (p.shifts.length?p.shifts.map(([a,b],i)=>'<div class="pair">'+input('بداية الفترة '+(i+1),'start','time',a)+input('النهاية','finish','time',b)+'</div>').join(''):'<p>عطلة بلا فترات عمل</p>')+button('إضافة فترة','addShift')+(p.shifts.length?button('حذف آخر فترة','removeShift'):'')+'<h3>الموظفون المشمولون</h3>'+people(p.staff);
  case 2:return '<div class="pair">'+num('سماح الحضور بالدقائق','late',c.late,120)+num('سماح الانصراف بالدقائق','early',c.early,120)+num('نافذة التسجيل بالدقائق','window',c.window,240,1)+num('صلاحية المتصفح بالأيام','validity',c.validity,730,1)+'</div><h3>المغادرات</h3><p>اترك الحقل فارغاً دون حد.</p><div class="pair">'+Object.entries(permissionFields).map(([k,title])=>num(title,k,c.permissions?.[k]??'',44640).replace(' required','')).join('')+'</div>';
  case 3:return '<p>اختر موظفين لهم جدول عمل. يسري الاختيار في وضع التجربة فقط.</p>'+people(c.pilot);
- case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في Olama Users.</p>'+people(c.scope[scopeUser]||[]);
+ case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في إدارة المستخدمين.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return policyEditor(c);
  case 6:return recipientPanel();
- case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>نطاق المدرسة '+esc(site.radius)+' م · الدقة '+esc(site.accuracy)+' م · المشاركون في التجربة '+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||'جدول')+' · '+x.staff.length+' موظف</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
+ case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · المشاركون في التجربة ',' m · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
 function collect(){
@@ -380,7 +383,7 @@ function collect(){
 
 }
 function setup(){
- return '<div class="heading"><div><small>إدارة الدوام والإجازات</small><h2>إعدادات الدوام</h2></div><span class="badge">'+modes[settings.settings.mode]+' · الإصدار '+esc(settings.version)+(settings.published?' · '+new Date(settings.published*1000).toLocaleDateString('ar-JO',{timeZone:'Asia/Amman'})+' · حساب '+esc(settings.author):'')+'</span></div>'+
+ return '<div class="heading"><div><small>إدارة الدوام والإجازات</small><h2>إعدادات الدوام</h2></div><span class="badge">'+esc(ui(modes[settings.settings.mode]))+' · '+tr('الإصدار ','Version ')+esc(settings.version)+(settings.published?' · '+new Date(settings.published*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman'})+' · '+tr('حساب ','Account ')+esc(settings.author):'')+'</span></div>'+
  '<div class="workspace"><aside>'+sections.map((s,i)=>button((i+1)+'　'+s,'panel',i,i===panel?'selected':'')).join('')+'</aside><section>'+
  selectField('الانتقال إلى','jump',sections.map((s,i)=>[i,s]),panel)+'<progress max="8" value="'+(panel+1)+'"></progress><h2>'+sections[panel]+'</h2><form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة خاصة محفوظة · لم تُنشر بعد':'')+'</p><div class="line">'+button('حفظ مسودة','draft')+(panel<7?button('التالي ←','panel',panel+1,'save'):button('السابق','panel',6))+'</div></section></div>';
 }
@@ -412,7 +415,7 @@ async function load(){
  if(!available.includes(page))page=available[0];
  if(page==='settings'){settings=await api('settings');initModel();}
  if(page==='monitor')report=await api(query('monitor',{day:date}));
- const contents={home,settings:setup,monitor,history:()=>datePicker()+month(state.history),requests:()=>datePicker()+(state.notices||[]).map(n=>card(esc(n.day)+' · '+esc(n.text)+' '+L(n.status))).join('')+button('طلب وقت إضافي','form','overtime')+state.requests.map(r=>req(r)).join(''),account:()=>card('<h2>'+esc(state.person.name)+'</h2>متصفح '+L(state.device)+' '+esc(state.code)+'<h3>رصيد الإجازات</h3>'+button('حركات الرصيد','ledger',state.person.eid)+balances(state.balance)+'<p>نطلب موقعك عند التسجيل المدرسي فقط. يحتفظ المسؤولون المخولون بنتيجة التحقق، دون إحداثياتك. يمكنك طلب تصحيح عند تعذر التسجيل.</p>'+button('تسجيل الخروج','logout'))};
+ const contents={home,settings:setup,monitor,history:()=>datePicker()+month(state.history),requests:()=>datePicker()+(state.notices||[]).map(n=>card(esc(n.day)+' · '+esc(ui(n.text))+' '+L(n.status))).join('')+button('طلب وقت إضافي','form','overtime')+state.requests.map(r=>req(r)).join(''),account:()=>card('<h2>'+esc(state.person.name)+'</h2>'+tr('متصفح ','Browser ')+L(state.device)+' '+esc(state.code)+'<h3>رصيد الإجازات</h3>'+button('حركات الرصيد','ledger',state.person.eid)+balances(state.balance)+'<p>نطلب موقعك عند التسجيل المدرسي فقط. يحتفظ المسؤولون المخولون بنتيجة التحقق، دون إحداثياتك. يمكنك طلب تصحيح عند تعذر التسجيل.</p>'+button('تسجيل الخروج','logout'))};
  root.className=['settings','monitor'].includes(page)?'wide':'';
  root.innerHTML='<header><b>'+icon('school')+' علماء المستقبل</b>'+(state.person&&!root.className?'<span class="avatar">'+esc(state.person.name[0])+'</span>':'')+(root.className==='wide'?'<a class="stafflink" href="'+esc(oaPortal.portal)+'" target="_blank" rel="noopener">فتح بوابة دوامي ↗</a>':'')+(state.person?button(icon('bell')+'<span class="sr">الطلبات</span>','tab','requests'):'')+'</header><div class="body">'+(contents[page]?.()||'لا توجد صلاحية عرض')+'</div><nav>'+available.map(k=>button(icon(tabs[k][1])+tabs[k][0],'tab',k,page===k?'selected':'')).join('')+'</nav>';
  if(page==='monitor')renderList();
@@ -440,7 +443,7 @@ function sheet(title,fields,save){
  dialog.querySelector('form').onsubmit=async ev=>{
    ev.preventDefault();if(busy)return;
    const form=new FormData(ev.target),data=Object.fromEntries(form);
-   await run(async()=>{const message=await save(data,form);dialog.close();await load();alert(typeof message==='string'?message:'تم حفظ العملية');});
+   await run(async()=>{const message=await save(data,form);dialog.close();await load();alert(ui(typeof message==='string'?message:'تم حفظ العملية'));});
  };
 }
 function request(type,e='',ref='',key='0-in'){
@@ -482,7 +485,7 @@ async function download(){
 async function run(fn){
  if(busy)return;busy=true;root.setAttribute('aria-busy','true');
  try{await fn();}catch(e){
-   if(root.querySelector('header'))alert(e.message);
+   if(root.querySelector('header'))alert(ui(e.message));
    else root.innerHTML=card('<p role="alert">'+esc(e.message)+'</p>'+button('إعادة المحاولة','reload'));
  }
  finally{busy=false;root.removeAttribute('aria-busy');}
@@ -543,14 +546,14 @@ root.onclick=ev=>{
    if(b.dataset.op==='holiday')Object.assign(p,{name:'عطلة',to:p.from,priority:100,days:[0,1,2,3,4,5,6],shifts:[]});
    selectedPlan=model.plans.push(p)-1;redraw();return;
  }
- case 'removePlan':if(confirm('حذف الجدول من المسودة؟')){model.plans.splice(selectedPlan,1);selectedPlan=0;redraw();}return;
+ case 'removePlan':if(confirm(ui('حذف الجدول من المسودة؟'))){model.plans.splice(selectedPlan,1);selectedPlan=0;redraw();}return;
  case 'addShift':case 'removeShift':{
    collect();const shifts=model.plans[selectedPlan].shifts;
    if(b.dataset.op==='addShift')shifts.push(['','','school']);else shifts.pop();
    redraw();return;
  }
  case 'category':{
-   collect();const name=prompt('نوع الإجازة · سنوية، مرضية، طارئة، دون راتب، أمومة، أبوة، وفاة، زواج، مهمة رسمية أو تعويضية')?.trim();
+   collect();const name=prompt(ui('نوع الإجازة · سنوية، مرضية، طارئة، دون راتب، أمومة، أبوة، وفاة، زواج، مهمة رسمية أو تعويضية'))?.trim();
    if(name&&balanceUser){const a=model.balances[balanceUser]={...model.balances[balanceUser]};if(!(name in a))a[name]=0;redraw();}
    return;
  }
@@ -582,7 +585,7 @@ root.onclick=ev=>{
   const data=await api(query('ledger',{employee:value,day:date}));
   const names={reserved:'حجز',consumed:'استخدام',released:'تحرير',reversed:'عكس',recommended:'توصية',adjusted:'تسوية'};
   const dialog=document.createElement('dialog');
-  dialog.innerHTML=button('إغلاق','dismiss')+'<h2>حركات الرصيد · '+esc(year)+'</h2>'+balances(data.balance)+data.entries.map(x=>card('<b>'+names[x.operation]+' · '+esc(x.category)+' · '+x.units+' يوم</b><p>'+esc(x.day)+' · #'+x.ref+'</p>')).join('');
+  dialog.innerHTML=button('إغلاق','dismiss')+'<h2>حركات الرصيد · '+esc(year)+'</h2>'+balances(data.balance)+data.entries.map(x=>card('<b>'+names[x.operation]+' · '+esc(leaveLabel(x.category))+' · '+x.units+tr(' يوم',' days')+'</b><p>'+esc(x.day)+' · #'+x.ref+'</p>')).join('');
   dialog.onclose=()=>dialog.remove();root.append(dialog);dialog.showModal();return;
  }
  case 'rounds':{
@@ -590,7 +593,7 @@ root.onclick=ev=>{
   const dialog=document.createElement('dialog');
   dialog.innerHTML=button('إغلاق','dismiss')+'<h2>الجولات · '+esc(date.slice(0,7))+'</h2>'+
     '<p>التكليفات '+list.length+' · البدلاء '+list.filter(x=>x.replacement).length+' · تسجيلات فعلية '+list.filter(x=>x.actual).length+'</p>'+
-    list.map(t=>card('<b>'+esc(t.day)+' · '+esc(t.name)+'</b><p>حافلة '+esc(t.bus)+' · '+L(t.direction)+' · '+esc(t.status)+'</p><p>المقرر '+esc(t.clock)+' · الفعلي '+time(t.actual)+'</p>')).join('');
+    list.map(t=>card('<b>'+esc(t.day)+' · '+esc(t.name)+'</b><p>حافلة '+esc(t.bus)+' · '+L(t.direction)+' · '+esc(t.status)+'</p><p>'+tr('المقرر ','Scheduled ')+esc(t.clock)+' · '+tr('الفعلي ','Actual ')+time(t.actual)+'</p>')).join('');
   dialog.onclose=()=>dialog.remove();root.append(dialog);dialog.showModal();return;
  }
  case 'milestone':{

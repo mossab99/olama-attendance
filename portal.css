@@ -203,3 +203,5 @@
  #oa .mpanel>.mbar label{flex:1 0 142px}
  #oa .mpanel>.mbar select{width:100%}
 }
+
+#oa[dir="ltr"] aside button,#oa[dir="ltr"] .metrics strong { text-align:start }

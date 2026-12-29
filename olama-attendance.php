@@ -62,12 +62,38 @@ add_action('admin_enqueue_scripts',function($hook){
 add_action('admin_menu',function(){
     add_menu_page('إدارة الدوام والإجازات','إدارة الدوام','manage_options','olama-attendance',__NAMESPACE__.'\render','dashicons-clock');
 });
+add_filter('olama_portal_tasks', static function($tasks, $user, $actions) {
+    if (!isset($actions['olama_attendance.self']) || !ready()) return $tasks;
+    try {
+        if (!actor() || !can('self') || !(can('review') || can('leave') || can('overtime'))) return $tasks;
+        $settings = config();
+        if (($settings['mode'] ?? 'off') === 'off') return $tasks;
+        primeReport(today());
+        $pending = 0;
+        foreach (roster() as $person) {
+            $id = $person['eid'];
+            if (!scope($settings, $id)) continue;
+            foreach (requests($id) as $request) {
+                if ($request['status'] === 'pending' && reviewable($settings, $id, $request)) $pending++;
+            }
+        }
+        if ($pending) $tasks['olama_attendance.self'] = (function_exists('olama_erp_rtl') && !olama_erp_rtl() ? 'Pending requests' : 'طلبات معلقة').' · '.$pending;
+    } catch (Fault $error) {
+        // An unavailable attendance directory must not prevent access to the portal.
+        return $tasks;
+    }
+    return $tasks;
+}, 10, 3);
+
 function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
-    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], '0.3.3');
-    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),[], '0.3.3',true);
-    wp_localize_script('oa','oaPortal',['url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
-    echo '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>';
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], (string)filemtime(__DIR__.'/portal.css'));
+    if (function_exists('olama_erp_enqueue_language')) olama_erp_enqueue_language('attendance');
+    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),function_exists('olama_erp_enqueue_language') ? ['olama-erp-language'] : [], (string)filemtime(__DIR__.'/portal.js'),true);
+    wp_localize_script('oa','oaPortal',['language'=>function_exists('olama_erp_language') ? olama_erp_language() : 'ar','url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
+    $ar = !function_exists('olama_erp_rtl') || olama_erp_rtl();
+    echo $ar ? '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>'
+             : '<main id="oa" lang="en" dir="ltr" aria-live="polite">Loading attendance…</main>';
 }
 add_shortcode('olama_staff_attendance',function(){
     if(!is_user_logged_in()) return '<a href="'.esc_url(wp_login_url(home_url('/dawami/'))).'">تسجيل الدخول</a>';
@@ -82,7 +108,8 @@ add_action('template_redirect',function(){
     if(!$direct) return;
     status_header(200);
     ob_start();render();$html=ob_get_clean();
-    echo '<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دوامي</title>';
+    $ar = !function_exists('olama_erp_rtl') || olama_erp_rtl();
+    echo '<!doctype html><html '.($ar ? 'lang="ar" dir="rtl"' : 'lang="en" dir="ltr"').'><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.($ar ? 'دوامي' : 'My attendance').'</title>';
     wp_print_styles(['oa']);
     echo '<body style="margin:0;background:#f3f6fc">'.$html;
     wp_print_scripts(['oa']);
