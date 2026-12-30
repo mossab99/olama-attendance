@@ -229,17 +229,147 @@ async function attach(file){
   reader.readAsDataURL(file);
  });
 }
-function req(r,admin=false){
- const key=(admin?r.eid:state.person.eid)+'|'+r.id;
+let queueStatus='pending',queueType='all',queueOrder='oldest';
+const queueStates={pending:'قيد المراجعة',approved:'معتمدة',rejected:'مرفوضة',closed:'ملغاة ومسحوبة',all:'الكل'};
+const queueActions={approved:'اعتماد',rejected:'رفض',recommended:'توصية',cancelled:'إلغاء الاعتماد'};
+const inQueueState=(r,k)=>k==='all'||(k==='closed'?['cancelled','withdrawn'].includes(r.status):r.status===k);
+function queueControls(){
+ const tabs=Object.entries(queueStates).map(([key,title])=>{
+   const count=report.queue.filter(r=>inQueueState(r,key)).length;
+   return button(title+' <b>'+count+'</b>','queueStatus',key,key===queueStatus?'selected':'');
+ }).join('');
+ return '<div class="q-tabs" role="group" aria-label="حالة الطلب">'+tabs+'</div>'+
+   '<div class="q-tools"><label><span class="sr">بحث</span><input type="search" id="oafilter" placeholder="اسم الموظف، رقمه أو رقم الطلب" value="'+esc(search)+'"></label>'+
+   selectField('<span class="sr">نوع الطلب</span>','queueType',[['all','كل الأنواع'],...['correction','leave','permission','overtime'].map(k=>[k,L(k)])],queueType)+
+   selectField('<span class="sr">ترتيب التاريخ</span>','queueOrder',[['oldest','الأقدم أولاً'],['newest','الأحدث أولاً']],queueOrder)+
+   button('طباعة','print')+'</div><div id="queueMessage" role="status"></div>';
+}
+function queueGroups(items){
+ const q=normalizeName(search.trim()).replace(/^#/,'');
+ const groups=new Map(),direction=queueOrder==='oldest'?1:-1;
+ const compare=(a,b)=>direction*(a.day.localeCompare(b.day)||Number(a.stamp)-Number(b.stamp)||Number(a.id)-Number(b.id));
+ for(const r of items){
+   if(!inQueueState(r,queueStatus)||(queueType!=='all'&&queueType!==r.type))continue;
+   if(q&&!normalizeName([r.name,r.eid,r.id].join(' ')).includes(q))continue;
+   if(!groups.has(r.eid))groups.set(r.eid,[]);
+   groups.get(r.eid).push(r);
+ }
+ return [...groups.values()].map(rows=>rows.sort(compare)).sort((a,b)=>compare(a[0],b[0]));
+}
+function requestInfo(r){
+ if(r.type==='leave')return esc(leaveLabel(r.category))+' · '+esc(parts[r.part||'full'])+
+   (r.classification?' · '+esc(kinds[r.classification]):'')+
+   (r.batch&&r.from!==r.until?'<small><bdi>'+esc(r.from)+' – '+esc(r.until)+'</bdi></small>':'');
+ if(r.type==='permission')return esc(purposes[r.purpose])+' <bdi dir="ltr">'+time(r.start)+' – '+time(r.finish)+'</bdi>';
+ if(r.type==='correction')return L(r.key.split('-')[1])+' <bdi dir="ltr">'+time(r.effective)+'</bdi>';
+ return esc(r.minutes)+' دقيقة';
+}
+function requestRow(r){
+ const pending=r.status==='pending',needs=pending&&r.recommend&&!r.recommendation;
+ const color=pending?'amber':r.status==='approved'?'green':r.status==='rejected'?'red':'';
+ const key=r.eid+'|'+r.id;
+ const history=(r.history||[]).map(h=>'<div>'+L(h.status)+' · '+new Date(h.stamp*1000).toLocaleDateString(dateLocale)+' · '+esc(h.reason)+'</div>').join('');
+ const range=r.batch&&r.from!==r.until&&r.actions?.length?selectField('<span class="sr">نطاق القرار</span>','requestRange',[['one','هذا اليوم'],['all','كل الأيام بنفس الحالة']], 'one'):'';
+ const actions=(r.actions||[]).map(status=>button(queueActions[status],'queueDecide',key+'|'+status,'q-'+status)).join('');
+ return '<tr data-request="'+esc(r.id)+'"><td class="q-date"><bdi dir="ltr">'+esc(r.day)+'</bdi><small><bdi>#'+esc(r.id)+'</bdi></small></td>'+
+   '<td class="q-type">'+L(r.type)+'</td><td class="q-info">'+requestInfo(r)+'</td>'+
+   '<td class="q-reason">'+(esc(r.reason)||'—')+(r.evidence?button('الوثيقة','evidence',key):'')+
+   (history?'<details><summary>سجل القرارات</summary>'+history+'</details>':'')+'</td>'+
+   '<td class="q-status"><span class="pill '+color+'">'+(needs?'بانتظار التوصية':L(r.status))+'</span>'+
+   (pending&&r.deadline&&r.deadline<state.now?'<small class="urgent">تجاوز مهلة المراجعة</small>':'')+'</td>'+
+   '<td class="q-action">'+range+'<div class="q-buttons">'+actions+'</div></td></tr>';
+}
+function renderQueue(target,printing){
+ const groups=queueGroups(report.queue),total=groups.length,pages=Math.ceil(total/pageSize);
+ sheetPage=Math.min(sheetPage,Math.max(0,pages-1));
+ const start=printing?0:sheetPage*pageSize,shown=printing?groups:groups.slice(start,start+pageSize);
+ const count=groups.reduce((n,rows)=>n+rows.length,0);
+ const filtered=search||queueType!=='all'||queueStatus!=='pending'||queueOrder!=='oldest';
+ const caption=queueStatus==='pending'?'المعلّقة من جميع التواريخ':queueStatus==='all'?'المعلّقة من كل التواريخ وبقية طلبات '+date:'طلبات '+date;
+ const info='<div class="mbar minfo"><span role="status">'+count+' طلب · '+total+' موظف</span>'+esc(caption)+
+   (filtered?button('مسح الفلاتر','resetList'):'')+'</div>';
+ const rows=shown.map(group=>{
+   const r=group[0];
+   return '<tbody><tr class="q-person"><th colspan="6" scope="rowgroup">'+esc(r.name)+' <small>رقم الموظف <bdi>'+esc(r.eid)+'</bdi></small><span>'+group.length+' طلب</span></th></tr>'+
+     group.map(requestRow).join('')+'</tbody>';
+ }).join('');
+ const table='<table class="q-table"><caption class="sr">طلبات الموظفين حسب التاريخ</caption><thead><tr>'+
+   ['التاريخ والرقم','النوع','التفاصيل','السبب','الحالة','الإجراء'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead>'+rows+'</table>';
+ const pager=pages>1&&!printing?'<div class="mpages">'+(start?button('السابق','turn',sheetPage-1):'')+' صفحة '+(sheetPage+1)+' من '+pages+
+   (sheetPage+1<pages?button('التالي','turn',sheetPage+1):'')+'</div>':'';
+ target.innerHTML=info+(total?table:'<p class="mempty">'+(filtered?'لا توجد طلبات مطابقة.':'لا توجد طلبات معلّقة.')+'</p>')+pager;
+ root.querySelectorAll('[data-op=queueStatus]').forEach(b=>{
+   b.classList.toggle('selected',b.dataset.value===queueStatus);
+   b.setAttribute('aria-pressed',String(b.dataset.value===queueStatus));
+ });
+}
+function queueMessage(text,failed=false){
+ const el=root.querySelector('#queueMessage');
+ if(!el)return;
+ el.className=failed?'oa-failed':'oa-confirm';
+ el.textContent=text;
+}
+async function queueDecision(b,e,ref,status){
+ const r=report.queue.find(x=>String(x.id)===ref&&String(x.eid)===e);
+ if(!r?.actions?.includes(status))return;
+ const cell=b.closest('td'),range=cell.querySelector('[name=requestRange]')?.value||'one';
+ const context=esc(r.name)+' · <bdi>#'+esc(ref)+'</bdi> · '+esc(r.day)+(range==='all'?' · جميع الأيام بنفس الحالة':'');
+ async function save(reason,dialog){
+   const payload={employee:e,ref,status,range,reason};
+   let result;
+   try{result=await api('decide',payload);}
+   catch(err){
+     if(dialog)throw err;
+     queueMessage('لم يُحفظ القرار للطلب #'+ref+' · '+err.message,true);
+     return;
+   }
+   if(dialog)dialog.close();
+   const message='تم '+queueActions[status]+' الطلب #'+ref+' · '+r.name+(Array.isArray(result)?' · '+result.length+' أيام':'');
+   try{
+     report=await api(query('monitor',{day:date}));
+     root.querySelector('.body').innerHTML=monitor();renderList();
+     queueMessage(message);
+   }catch{
+     cell.querySelectorAll('button,select').forEach(el=>el.disabled=true);
+     queueMessage(message+' · تعذّر تحديث القائمة، اضغط تحديث.',true);
+   }
+ }
+ if(status==='rejected'){
+   const dialog=document.createElement('dialog');
+   dialog.innerHTML='<form><h2>رفض الطلب</h2><p>'+context+'</p><label>سبب الرفض<textarea name="reason" required rows="3"></textarea></label><button class="save">تأكيد الرفض</button>'+button('رجوع','dismiss')+'</form>';
+   root.append(dialog);dialog.onclose=()=>dialog.remove();openDialog(dialog);
+   dialog.querySelector('form').onsubmit=ev=>{
+     ev.preventDefault();
+     const reason=ev.target.elements.reason.value.trim();
+     if(reason)run(()=>save(reason,dialog));
+   };
+   return;
+ }
+ if(status==='cancelled'){
+   let form=cell.querySelector('form');
+   if(!form){
+     form=document.createElement('form');
+     form.innerHTML='<input required aria-label="سبب الإلغاء" placeholder="سبب الإلغاء"><button type="submit">تأكيد</button>'+button('رجوع','queueBack');
+     cell.append(form);cell.querySelector('.q-buttons').hidden=true;
+     const scope=cell.querySelector('select');if(scope)scope.disabled=true;
+     form.onsubmit=ev=>{ev.preventDefault();const reason=form.querySelector('input').value.trim();if(reason)run(()=>save(reason));};
+   }
+   form.querySelector('input').focus();return;
+ }
+ return save(queueActions[status]+' من قائمة الطلبات');
+}
+
+function req(r){
+ const key=state.person.eid+'|'+r.id;
  const needs=r.recommend&&!r.recommendation;
- const pending=r.status==='pending';const mayDecide=r.type!=='leave'||r.mayDecide;
+ const pending=r.status==='pending';
  const decision=(k,title)=>button(title,'decision',key+'|'+k+(r.batch&&r.from!==r.until?'|range':''));
  return card('<div class="line"><b>'+esc(r.name)+' '+L(r.type)+' '+esc(r.category||purposes[r.purpose])+'</b><span class="badge">'+(pending&&needs?'بانتظار التوصية':L(r.status))+'</span></div>'+
  '<p>#'+esc(r.id)+' · '+esc(r.day)+' · '+(r.type==='leave'?(r.batch&&r.from!==r.until?'('+esc(r.from)+' — '+esc(r.until)+') ':'')+esc(parts[r.part||'full'])+' · '+esc(kinds[r.classification]||''):r.key?L(r.key.split('-')[1])+' '+time(r.effective):r.start?time(r.start)+' – '+time(r.finish):esc(r.minutes))+'</p>'+
  (pending&&r.deadline<state.now?'<strong class="urgent">تجاوز مهلة المراجعة</strong>':'')+
  '<p>'+esc(r.reason)+'</p>'+(r.evidence?button('تنزيل الوثيقة','evidence',key):'')+
  (r.history||[]).map(h=>'<p>'+L(h.status)+' · '+new Date(h.stamp*1000).toLocaleDateString(dateLocale)+' · '+esc(h.reason)+'</p>').join('')+
- (admin?(pending?(needs?(has('review')?decision('recommended','توصية'):''):decision('approved','اعتماد'))+(mayDecide?decision('rejected','رفض'):''):r.status==='approved'?decision('cancelled','إلغاء'):''):pending?decision('withdrawn','سحب'):''));
+ (pending?decision('withdrawn','سحب'):''));
 }
 const datePicker=()=>'<input aria-label="التاريخ" type="date" id="oadate" value="'+esc(date)+'">';
 function month(rows){
@@ -250,7 +380,7 @@ function month(rows){
 }
 let area='staff', search='', kind='all', sheetPage=0;
 const pageSize=12;
-function clearFilters(){issueVersion='all';issueFilter='all';search='';kind='all';sheetPage=0;}
+function clearFilters(){queueStatus='pending';queueType='all';queueOrder='oldest';issueVersion='all';issueFilter='all';search='';kind='all';sheetPage=0;}
 const reportTypes={all:'كل الحالات',attention:'تحتاج متابعة',exit:'خروج غير مسجّل',present:'سجّل الحضور',missing:'دخول غير مسجّل',late:'تأخر بعد السماح',leave:'إجازة',open:'دوام جارٍ',pending:'طلبات معلّقة',conflict:'تعارض التكليف',extra:'وقت إضافي',none:'بلا جدول'};
 function flags(r){
  const due=r.leave?[]:r.slots.filter(s=>(s.authorizedStart||s.start)<=report.cutoff);
@@ -406,10 +536,10 @@ function monitor(){
  ${urgent&&has('transport')&&area!=='board'?button('جولات تحتاج إلى متابعة فورية · '+urgent,'area','board','urgent'):''}
  ${daily?`<div class="mstats"><div class="mrate"><span>نسبة الحضور</span><strong>${rate===null?'—':rate+'%'}</strong><progress max="100" value="${rate||0}"></progress><small>${rate===null?'لا يوجد دوام مستحق':report.arrived+tr(' من أصل ',' of ')+report.due+tr(' حتى الآن',' so far')}</small></div>${metrics.map(([id,label,color])=>button('<span>'+label+'</span><strong>'+counts.filter(f=>f[id]).length+'</strong><small>عرض الأسماء ←</small>','metric',id,color)).join('')}</div>`:''}
  ${area==='issues'?issueMetrics():''}
- <div class="mpanel"><div class="mbar">
+ <div class="mpanel">${area==='queue'?queueControls():`<div class="mbar">
  ${area==='board'?'':`<input type="search" id="oafilter" aria-label="بحث بالاسم أو الرقم" placeholder="${area==='morning'?'بحث بالاسم':'بحث بالاسم أو الرقم'}" value="${esc(search)}">`}
  ${daily?selectField('<span class="sr">الحالة</span>','reportType',Object.entries(reportTypes),kind)+button('تحتاج متابعة · '+counts.filter(f=>f.attention).length,'metric','attention','attention'):''}
- <div class="mtools">${button('طباعة','print')}${area==='staff'&&has('export')&&(has('view')||has('final_reports'))?button('تصدير CSV','export'):''}</div></div>
+ <div class="mtools">${button('طباعة','print')}${area==='staff'&&has('export')&&(has('view')||has('final_reports'))?button('تصدير CSV','export'):''}</div></div>`}
  <div id="mresults"></div></div></div>`;
 }
 const normalizeName=v=>String(v).replace(/[أإآ]/g,'ا').replace(/[ً-ْـ]/g,'').replace(/[٠-٩]/g,d=>d.charCodeAt(0)-1632).toLowerCase();
@@ -443,7 +573,6 @@ function staffTable(items){
 function itemHtml(u){
  switch(area){
  case 'issues':return issueCard(u);
- case 'queue':return req(u,true);
  case 'devices':return card('<div class="line"><b>'+esc(u.name)+'</b>'+L(u.status)+'</div>'+requestNumber(u.ref)+' · '+new Date(u.stamp*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman'})+' '+clockLabel(u.stamp)+' '+({pending:['approved','rejected'],approved:['suspended','revoked'],suspended:['revoked']}[u.status]||[]).map(v=>button(L(v),'browser',u.eid+'|'+u.ref+'|'+v)).join(''));
  case 'accounts':return '<details><summary>'+esc(u.name)+'</summary>'+button('حركات الرصيد','ledger',u.eid)+balances(u.balance,u.eid)+'</details>';
  case 'morning':return card(esc(u.name)+' · '+({present:'حضور',missing:'غير مؤكد',boarding:'صعود غير مسجل',leave:'إجازة',late:'متأخر'})[u.group]);
@@ -454,12 +583,13 @@ function itemHtml(u){
 function renderList(printing=false){
  const target=root.querySelector('#mresults');
  if(!target)return;
+ if(area==='queue')return renderQueue(target,printing);
  if(area==='board'){target.innerHTML=transportBoard();return;}
  const all=filteredItems(),total=all.length;
  sheetPage=Math.min(sheetPage,Math.max(0,Math.ceil(total/pageSize)-1));
  const start=printing?0:sheetPage*pageSize;
  const items=printing?all:all.slice(start,start+pageSize);
- const note={staff:has('view')?tr('آخر تحديث ','Last updated ')+time(report.cutoff)+(report.later?tr(' · فترات لاحقة فائتة ',' · Later missed periods ')+report.later:''):'',queue:'طلبات التاريخ المحدد والمعلّقة من جميع الأيام',morning:'التقرير المحفوظ · 08:00'}[area]||'';
+ const note={staff:has('view')?tr('آخر تحديث ','Last updated ')+time(report.cutoff)+(report.later?tr(' · فترات لاحقة فائتة ',' · Later missed periods ')+report.later:''):'',morning:'التقرير المحفوظ · 08:00'}[area]||'';
  const filtered=kind!=='all'||search||issueFilter!=='all'||issueVersion!=='all';
  const count=total?(start+1)+' – '+(start+items.length)+tr(' من ',' of ')+total:'0 نتائج';
  target.innerHTML=(printing?'<h3>'+esc(root.querySelector('.mlinks .current').textContent)+' · '+esc(date)+' · '+esc(reportTypes[kind])+' '+esc(search)+'</h3>':'')+'<div class="mbar minfo"><span role="status">'+count+'</span>'+note+(filtered?button('مسح الفلاتر','resetList'):'')+(area==='morning'?button('عرض تقرير 08:00','digest'):'')+'</div>'+
@@ -754,6 +884,17 @@ root.onclick=ev=>{
  case 'area':case 'resetList':
    if(value)area=value;
    clearFilters();root.querySelector('.body').innerHTML=monitor();renderList();return;
+ case 'queueStatus':
+   queueStatus=value;sheetPage=0;renderList();return;
+ case 'queueDecide':
+   if(ev.detail>1)return;
+   return queueDecision(b,e,ref,status);
+ case 'queueBack':{
+   const cell=b.closest('td');
+   cell.querySelector('form').remove();cell.querySelector('.q-buttons').hidden=false;
+   const scope=cell.querySelector('select');if(scope)scope.disabled=false;
+   return;
+ }
  case 'issueFilter':
    issueFilter=issueFilter===value?'all':value;sheetPage=0;
    root.querySelectorAll('[data-op=issueFilter]').forEach(el=>el.classList.toggle('selected',el.dataset.value===issueFilter));
@@ -893,6 +1034,10 @@ root.onclick=ev=>{
 };
 root.onchange=ev=>{
  const t=ev.target;
+ if(t.name==='queueType'||t.name==='queueOrder'){
+   if(t.name==='queueType')queueType=t.value;else queueOrder=t.value;
+   sheetPage=0;renderList();return;
+ }
  if(t.name==='issueVersion'){
    issueVersion=t.value;issueFilter='all';sheetPage=0;
    root.querySelector('.body').innerHTML=monitor();renderList();return;

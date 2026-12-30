@@ -24,6 +24,21 @@ function closePeriod($c,$e,$d,$p){
     if($stage==='approve')independent($e,$old);
     return put('period',$e,substr($d,0,7).'-01',compact('stage','reason','snapshot')+['previous'=>$old['id']??0]);
 }
+// Presentation hints only. decision() still validates the current record and permissions.
+function queueActions($person,$r){
+    $uid=get_current_user_id();
+    if($r['actor']==$uid||$person['uid']==$uid)return [];
+    $leave=$r['type']==='leave';
+    $decide=!$leave||!empty($r['mayDecide']);
+    if($r['status']==='approved')return $decide?['cancelled']:[];
+    if($r['status']!=='pending')return [];
+    $actions=[];
+    if($leave&&!empty($r['recommend'])&&empty($r['recommendation'])){
+        if(can('review'))$actions[]='recommended';
+    }elseif($decide&&(!$leave||($r['recommendation']['actor']??null)!=$uid))$actions[]='approved';
+    if($decide)$actions[]='rejected';
+    return $actions;
+}
 function monitor($c,$d,$p,$export){
     primeReport($d);
     $policy=workPolicy($c,$d);
@@ -44,7 +59,7 @@ function monitor($c,$d,$p,$export){
             if(($r['day']===$d||$r['status']==='pending')&&reviewable($c,$e,$r)){
                 if($r['type']==='leave')$r['mayDecide']=can('leave')||delegated($c,$e,$r);
                 if($r['type']==='leave'&&!can('leave'))unset($r['evidence'],$r['reason'],$r['history'],$r['decision'],$r['recommendation']['reason']);
-                $queue[]=$person+$r;
+                $queue[]=$person+['actions'=>queueActions($person,$r)]+$r;
             }
         if(!$export&&can('audit')){
             $events=rows(null,$e,$d,$d);
