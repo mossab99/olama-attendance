@@ -6,13 +6,13 @@ function at($day,$clock){
     check(is_string($clock)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$clock));
     return (new \DateTimeImmutable("$day $clock",new \DateTimeZone('Asia/Amman')))->getTimestamp();
 }
-function geo($site,$reading,$now){
+function geo($site,$reading,$now,$clock=[]){
     foreach(['lat'=>90,'lng'=>180,'accuracy'=>100000,'timestamp'=>PHP_INT_MAX] as $key=>$limit){
         $v=$reading[$key]??null;
         if(!(is_int($v)||is_float($v))||!is_finite($v)||abs($v)>$limit)return 'invalid';
     }
-    $age=$now-$reading['timestamp']/1000;
-    if($age>30||$age< -5)return 'stale';
+    $ageMs=$now*1000-$reading['timestamp']+($clock['appliedMs']??0);
+    if(!empty($clock['reject'])||$ageMs>30000||$ageMs< -5000)return 'stale';
     $a=$reading['accuracy'];
     if($a<=0||$a>$site['accuracy'])return 'inaccurate';
     $x=deg2rad($site['lat']);$y=deg2rad($reading['lat']);
@@ -20,7 +20,11 @@ function geo($site,$reading,$now){
     $d=12742000*asin(sqrt(min(1,$h)));
     return $d+$a<=$site['radius']+1e-6?'inside':($d-$a>$site['radius']?'outside':'boundary');
 }
+function validateClockTolerance($c){
+    check(!array_key_exists('clockTolerance',$c)||in_array($c['clockTolerance'],CLOCK_TOLERANCES,true),'اختر 30 أو 60 أو 120 ثانية لفرق توقيت الجهاز');
+}
 function validate($c){
+    validateClockTolerance($c);
     check(in_array($c['mode']??'', ['off','pilot','active','suspended'],true));
     foreach(['scope','sites','plans','pilot','balances'] as $k)check(is_array($c[$k]??null));
     foreach(['validity'=>730,'window'=>240,'late'=>120,'early'=>120] as $k=>$limit)

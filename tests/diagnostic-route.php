@@ -46,7 +46,7 @@ $params=['employee'=>'staff','status'=>'approved','ref'=>3,'code'=>'654321','rea
 $error=$routes['/browser'](new TestRequest($params));
 if(!($error instanceof WP_Error)||$error->data['status']!==400||$wpdb->calls!==['START TRANSACTION','ROLLBACK','diagnostic'])throw new Exception('unexpected transaction');
 $entry=$wpdb->writes[0];
-if($entry['employee']!=='staff'||json_decode($entry['payload'],true)!==['reason'=>'codeMismatch','ref'=>3,'os'=>'iOS'])throw new Exception('unexpected log content');
+if($entry['employee']!=='staff'||json_decode($entry['payload'],true)!==['release'=>Olama\Attendance\ATTENDANCE_RELEASE,'reason'=>'codeMismatch','ref'=>3,'os'=>'iOS'])throw new Exception('unexpected log content');
 echo "PASS approval rejected and sanitized failure recorded after rollback\n";
 $actor=2;
 $error=$routes['/browser'](new TestRequest($params));

@@ -2,11 +2,98 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
+const ATTENDANCE_RELEASE='0.3.5';
+const CLOCK_TOLERANCES=[30,60,120];
+function clockTolerance($policy){
+    $seconds=$policy['clockTolerance']??120;
+    return in_array($seconds,CLOCK_TOLERANCES,true)?$seconds:120;
+}
+function clockSample($started,$tolerance=120){
+    $ms=(int)round(microtime(true)*1000);
+    return ['serverMs'=>$ms,'remainingMs'=>max(0,($started+60)*1000-$ms),'clockTolerance'=>$tolerance];
+}
+// Anchor the first device clock observation to this server-side attempt.
+// Never accept an offset, policy or corrected GPS time supplied by the client.
+function clockAnchor($payload,$serverMs){
+    $sent=$payload['clockSentMs']??null;
+    if(!is_int($sent)||abs($sent-$serverMs)>86400000)return [];
+    return ['anchorMs'=>$serverMs,'offsetFloorMs'=>$sent-$serverMs];
+}
+function assessClock($attempt,$payload,$nowMs,$tolerance){
+    $base=['tolerance'=>$tolerance];
+    $stamp=$payload['reading']['timestamp']??null;
+    if((!is_int($stamp)&&!is_float($stamp))||!is_finite($stamp)||$stamp<=0||$stamp>1e14)return $base;
+    $anchor=$attempt['anchorMs']??null;
+    $low=$attempt['offsetFloorMs']??null;
+    $received=$payload['clockReceivedMs']??null;
+    $sent=$payload['clockSentMs']??null;
+    if(!is_int($anchor)||!is_int($low)||!is_int($received)||!is_int($sent))return $base;
+    // Device minus server time is bracketed by sending and receiving begin.
+    // Check the verification packet independently and allow for transit delay.
+    $high=$received-$anchor;
+    $last=$sent-$nowMs;
+    $localAge=$sent-$stamp;
+    if($high<$low||$high-$low>4000||$sent<$received||$last>$high+2||$last<$low-4000)
+        return $base+['clockIssue'=>'unstableClock','reject'=>$localAge>30000||$localAge< -5000];
+    $delta=($low+$high)/2;
+    $base['estimatedMs']=$delta;
+    if(abs($delta)>$tolerance*1000)return $base+['clockIssue'=>'clockLimit','reject'=>true];
+    $rawAge=$nowMs-$stamp;
+    $base['adjustedAgeMs']=(int)round($rawAge+$delta);
+    $base['appliedMs']=$delta;
+    // The entire possible age range must fit, even with network uncertainty.
+    if($localAge>30000||$rawAge+$high>30000)return $base+['clockIssue'=>'oldFix','reject'=>true];
+    if($localAge< -5000||$rawAge+$low< -5000)return $base+['clockIssue'=>'futureFix','reject'=>true];
+    return $base;
+}
+// This is a diagnostic projection only. Never use a client clock estimate to
+// change the raw timestamp or make a location decision.
+function gpsMetrics($site,$payload,$now,$outcome,$clock=[]){
+    $m=['limit'=>(float)$site['accuracy']];
+    $reading=$payload['reading']??null;
+    $client=$payload['timing']??null;
+    if(is_array($client)){
+        foreach(['clockDeltaMs'=>[-86400000,86400000],'rttMs'=>[0,60000],'sampleMs'=>[0,60000],'rounds'=>[1,3]] as $field=>[$min,$max]){
+            $v=$client[$field]??null;
+            if(is_int($v)&&$v>=$min&&$v<=$max)$m[$field]=$v;
+        }
+        $causes=['timeout','unavailable','inaccurate','oldFix','futureFix','malformed'];
+        foreach(array_slice(is_array($client['retries']??null)?$client['retries']:[],0,2) as $cause)
+            if(in_array($cause,$causes,true))$m['retries'][]=$cause;
+    }
+    if(is_array($reading)){
+        $a=$reading['accuracy']??null;
+        if((is_float($a)||is_int($a))&&$a>0&&$a<=100000)$m['accuracy']=round($a,2);
+        $stamp=$reading['timestamp']??null;
+        if((is_int($stamp)||is_float($stamp))&&$stamp>0&&$stamp<1e14){
+            $age=$now*1000-$stamp;
+            $m['ageMs']=(int)round($age);
+        }
+    }
+    if($outcome==='invalid'){
+        $m['detail']=match($payload['locationError']??null){
+            'futureFix'=>'futureFix','invalid'=>'malformed',default=>empty($reading)?'missingFix':'malformed'
+        };
+    }elseif($outcome==='stale'){
+        $m['detail']=isset($age)?($age<0?'futureFix':'oldFix'):'badTime';
+        // A slow request makes a clock estimate unreliable. Require the
+        // reported skew to explain the failure within half a round trip.
+        if(isset($age,$m['clockDeltaMs'],$m['rttMs'])&&$m['rttMs']<=4000){
+            $drift=$m['clockDeltaMs'];$localAge=$age+$drift;
+            if($localAge>=-5000&&$localAge<=30000&&abs($drift)>5000+$m['rttMs']/2)
+                $m['detail']=$age<0?'clockAhead':'clockBehind';
+        }
+    }
+    if($outcome==='stale'&&isset($clock['clockIssue']))$m['detail']=$clock['clockIssue'];
+    return $m+array_intersect_key($clock,array_flip(['tolerance','estimatedMs','appliedMs','adjustedAgeMs','clockIssue']));
+}
+
 // Report only coarse, allowlisted client information. Never copy request bodies into the log.
 function phoneInfo($p){
     $info=[];
     foreach(['os'=>['iOS','Android','Other'],'agent'=>['Safari','Chrome','Firefox','Edge','Samsung','Other'],'interface'=>['full','lite']] as $field=>$values)
         if(in_array($p[$field]??null,$values,true))$info[$field]=$p[$field];
+    if(isset($info['os'])&&$info['os']!=='Other'&&is_int($p['osMajor']??null)&&$p['osMajor']>=1&&$p['osMajor']<=99)$info['osMajor']=$p['osMajor'];
     return $info;
 }
 function movementKey($key){
@@ -22,7 +109,7 @@ function recordDiagnostic($e,$d,$data){
     if(count($recent)>=100)return;
     $previous=last($recent);
     if($previous&&time()-$previous['stamp']<($data['reason']==='opened'?900:3)&&!array_diff_assoc($data,$previous))return;
-    put('diagnostic',$e,$d,$data);
+    put('diagnostic',$e,$d,['release'=>ATTENDANCE_RELEASE]+$data);
 }
 // Called only after the original transaction has rolled back. A logging problem must
 // not change the outcome of the operation or disclose its input.
@@ -96,6 +183,8 @@ function technicalHistory($rows,$now){
             default:continue 2;
         }
         $entry=compact('stamp','reason','ref','key','failure')+$info;
+        $entry['release']=$r['release']??'unknown';
+        if($r['kind']==='result'&&isset($r['metrics']))$entry['metrics']=$r['metrics'];
         if(isset($r['day']))$entry['day']=$r['day'];
         $timeline[]=$entry;
         if($failure){
@@ -120,4 +209,63 @@ function reviewHistory($e,$d,$events){
     foreach(rows('browser',$e) as $r)
         if($r['day']>$d&&$r['status']==='approved'&&isset($refs[$r['ref']]))$events[]=$r;
     return technicalHistory($events,time());
+}
+
+// Build aggregates from all scoped attempts, including employees with no issues.
+// GPS acquisition retries are not separate punches. No raw events leave this accumulator.
+function countPunches(&$groups,$rows,$now){
+    $results=[];$stops=[];
+    foreach($rows as $r){
+        if($r['kind']==='result')$results[$r['ref']]=$r;
+        if($r['kind']==='diagnostic'&&!empty($r['attempt']))$stops[$r['attempt']]=$r;
+    }
+    $employee=[];$starts=[];$tries=[];
+    $zone=new \DateTimeZone('Asia/Amman');
+    foreach($rows as $r){
+        if($r['kind']!=='attempt')continue;
+        $id=$r['id'];$key=$r['key'];$start=(int)$r['stamp'];
+        $result=$results[$id]??null;
+        $reason=$result['outcome']??$stops[$id]['reason']??($now-$start>60?'unfinished':'pending');
+        $ok=in_array($reason,['inside','escort'],true);
+        $release=$result['release']??$r['release']??'unknown';
+        $gps=!empty($r['gps']);
+        $os=phoneInfo($r)['os']??'Unknown';
+        $metrics=$result['metrics']??[];
+        foreach(['all',$release] as $version){
+            $groups[$version]??=[
+                'employees'=>0,'firstSuccess'=>0,'firstPending'=>0,'attempts'=>0,'pending'=>0,'completed'=>0,
+                'triesToSuccess'=>0,'secondsToSuccess'=>0,'recovered'=>0,'devices'=>[],'hours'=>[],'reasons'=>[]
+            ];
+            $g=&$groups[$version];
+            if(!isset($employee[$version])){
+                $employee[$version]=true;
+                $g['employees']++;
+                if($ok)$g['firstSuccess']++;
+                if($reason==='pending')$g['firstPending']++;
+            }
+            $g['attempts']++;
+            $starts[$version][$key]??=$start;
+            $tries[$version][$key]=($tries[$version][$key]??0)+1;
+            if($reason==='pending'){$g['pending']++;continue;}
+            if($gps){
+                $g['devices'][$os]??=['success'=>0,'total'=>0];
+                $g['devices'][$os]['total']++;
+                if($ok)$g['devices'][$os]['success']++;
+            }
+            if($ok){
+                $g['completed']++;
+                $g['triesToSuccess']+=$tries[$version][$key];
+                $g['secondsToSuccess']+=max(0,(int)$result['stamp']-$starts[$version][$key]);
+                if(($metrics['rounds']??0)>1)$g['recovered']++;
+            }else{
+                $hour=(new \DateTimeImmutable('@'.$start))->setTimezone($zone)->format('H:00');
+                $g['hours'][$hour]=($g['hours'][$hour]??0)+1;
+                if($gps){
+                    $cause=$metrics['detail']??$reason;
+                    $g['reasons'][$cause]=($g['reasons'][$cause]??0)+1;
+                }
+            }
+        }
+        unset($g);
+    }
 }

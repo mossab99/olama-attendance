@@ -4,18 +4,18 @@ const vm=require('node:vm');
 const loader=require('node:fs').readFileSync(__dirname+'/../phone.js','utf8');
 const source=require('node:fs').readFileSync(__dirname+'/../portal.js','utf8');
 
-async function simulate(device,geo,gps=true,day=null){
+async function simulate(device,geo,gps=true,day=null,attempt={}){
  const feedback={},noop=()=>{},root={setAttribute:noop,removeAttribute:noop,querySelector:selector=>selector==="#oa-punch-feedback"?feedback:null};
  const context={document:{getElementById:()=>root,addEventListener:noop},window:{addEventListener:noop},
-  navigator:{geolocation:geo},oaPortal:{url:'/',language:'en',portal:'/dawami/'},URLSearchParams,setInterval:noop,setTimeout,clearTimeout,
+  navigator:{geolocation:geo},oaPortal:{url:'/',language:'en',portal:'/dawami/'},URLSearchParams,setInterval:noop,setTimeout:(f,ms)=>ms===400?queueMicrotask(f):setTimeout(f,ms),clearTimeout,
   alert:msg=>{context.message=msg;},confirm:msg=>{context.message=msg;return false;},
   fetch:async(path,options)=>{
    let result;
    if(path.startsWith('/state'))result={person:{name:'test'},now:1800000000,caps:['self'],eligible:true,device,otherApproved:true,
     day:day||{slots:[{start:1799999999,finish:1800003600}],missing:1,actions:[{key:'0-in',gps}]}};
-   else if(path==='/begin')result={token:'fixture',gps,accuracy:35};
+   else if(path==='/begin'){context.begins=(context.begins||0)+1;result={token:'fixture',gps,accuracy:35,...attempt};}
    else if(path==='/verify'){
-    context.sent=JSON.parse(options.body);
+    context.verifies=(context.verifies||0)+1;context.sent=JSON.parse(options.body);
     result={ref:123,outcome:context.sent.locationError||(gps?'inside':'escort')};
    }else throw Error(path);
    return {ok:true,json:async()=>result};
@@ -58,7 +58,11 @@ test('wait for sufficient accuracy and stop watching',async()=>{
 for(const [code,reason] of [[1,'denied'],[2,'unavailable'],[3,'timeout']]){
  test(reason+' shows matching attempt number',async()=>{
   const result=await simulate('approved',{getCurrentPosition(ok,fail){fail({code});}});
-  assert.deepEqual(result.sent,{token:'fixture',locationError:reason});
+  assert.equal(result.sent.token,'fixture');
+  assert.equal(result.sent.locationError,reason);
+  assert.equal(result.sent.timing.rounds,code===1?1:3);
+  assert.equal(result.sent.timing.retries.length,code===1?0:2);
+  assert.equal(result.begins,1);assert.equal(result.verifies,1);
   assert.match(result.message,/Attempt #123/);
   assert.match(result.message,/failedCorrection/);
  });
@@ -173,4 +177,66 @@ test('interruption synchronizes as a report without replaying the punch',()=>{
  assert.equal(JSON.parse(last.body).reason,'network');
  assert.doesNotMatch(last.body,/secret|lat|lng/);
  assert.equal(requests.filter(r=>r.url==='/api/begin').length,1);
+});
+
+function fix(timestamp,accuracy=5){
+ return {timestamp,coords:{latitude:0,longitude:0,accuracy}};
+}
+test('an old precise GPS sample cannot displace a new usable reading',async()=>{
+ const now=Date.now();
+ const result=await simulate('approved',{watchPosition(ok){
+   queueMicrotask(()=>{ok(fix(now-45000,1));ok(fix(now,27));});return 5;
+ },clearWatch(){}},true,null,{serverMs:now,remainingMs:59000});
+ assert.equal(result.sent.reading.timestamp,now);
+ assert.equal(result.sent.reading.accuracy,27);
+ assert.equal(result.sent.timing.rounds,1);
+});
+test('stale then inaccurate then fresh samples use one begin and one verification',async()=>{
+ const now=Date.now(),samples=[fix(now-60000),fix(now,80),fix(now,12)];
+ const result=await simulate('approved',{getCurrentPosition(ok){ok(samples.shift());}},true,null,{serverMs:now,remainingMs:59000});
+ assert.equal(result.begins,1);assert.equal(result.verifies,1);
+ assert.equal(result.sent.reading.timestamp,now);
+ assert.deepEqual(result.sent.timing.retries,['oldFix','inaccurate']);
+ assert.equal(result.sent.timing.rounds,3);
+});
+test('clock offset is diagnostic only and never rewrites the raw timestamp',async()=>{
+ const now=Date.now();
+ const result=await simulate('approved',{getCurrentPosition(ok){ok(fix(now));}},true,null,{serverMs:now-15000,remainingMs:60000});
+ assert.equal(result.sent.reading.timestamp,now);
+ assert.ok(result.sent.timing.clockDeltaMs>=14900);
+ assert.deepEqual(result.sent.timing.retries,['futureFix','futureFix']);
+});
+test('permission denial after a weak reading discards coordinates and stops retries',async()=>{
+ let calls=0;
+ const result=await simulate('approved',{getCurrentPosition(ok,fail){if(++calls===1)ok(fix(Date.now(),80));else fail({code:1});}});
+ assert.equal(calls,2);assert.equal(result.sent.locationError,'denied');assert.equal(result.sent.reading,undefined);
+});
+test('a short remaining attempt cannot start another acquisition round',async()=>{
+ let calls=0;
+ const result=await simulate('approved',{getCurrentPosition(ok,fail){calls++;fail({code:3});}},true,null,{remainingMs:3300});
+ assert.equal(calls,1);assert.equal(result.sent.locationError,'timeout');
+});
+
+test('within tolerance the phone chooses the fresh fix without rewriting its timestamp',async()=>{
+ for(const shift of [-90000,90000]){
+  const now=Date.now();
+  const result=await simulate('approved',{getCurrentPosition(ok){ok(fix(now));}},true,null,
+   {serverMs:now-shift,remainingMs:59000,clockTolerance:120});
+  assert.equal(result.sent.timing.rounds,1);
+  assert.equal(result.sent.reading.timestamp,now);
+  assert.ok(result.sent.clockReceivedMs<=result.sent.clockSentMs);
+  assert.equal(result.begins,1);assert.equal(result.verifies,1);
+ }
+});
+test('a fast phone cannot pass an old fix as fresh by matching server time',async()=>{
+ const now=Date.now(),samples=[fix(now-90000),fix(now)];
+ const result=await simulate('approved',{getCurrentPosition(ok){ok(samples.shift());}},true,null,
+  {serverMs:now-90000,remainingMs:59000,clockTolerance:120});
+ assert.equal(result.sent.reading.timestamp,now);
+ assert.deepEqual(result.sent.timing.retries,['oldFix']);
+});
+test('clock guidance distinguishes an exceeded limit from a poor connection',()=>{
+ const {phone}=basicBrowser([[200,legacyState]]);
+ assert.match(phone.help('stale',0,0,'clockLimit'),/exceeds/);
+ assert.match(phone.help('stale',0,0,'unstableClock'),/connection/);
 });

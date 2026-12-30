@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.4
+# Olama Attendance 0.3.5
 
 The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
@@ -76,3 +76,19 @@ The earliest accepted server attempt is grouped by employee, attendance day, shi
 The tab can retain up to six recent connection reports per account in session storage for retry on reconnect or a later state read. Queued reports contain only day, movement key and client timestamp. They cannot create a punch. Events before the app loads or after the session is lost may be unavailable.
 
 Local regression commands include php tests/diagnostics.php, php tests/diagnostic-route.php and node --test tests/phone.test.js.
+
+## 0.3.5 location diagnostics and daily measures
+
+Full and basic modes use up to three high-accuracy GPS acquisition rounds within a single punch, with a combined budget of 24 seconds or less when the original attempt is nearing expiry. A denied permission stops acquisition. The readiness test uses the same acquisition logic without sending the result. The server checks the original timestamp using the bounded clock comparison below, along with the configured accuracy and full accuracy circle. Automatic retries do not start another punch.
+
+The server records the plugin release, calculated reading age, measured accuracy and configured limit. The client can report acquisition duration, round count and retry causes, approximate clock difference (device minus server), round-trip time and a coarse OS major version. Client diagnostic fields do not authorize attendance. Raw coordinates, raw GPS timestamps and user-agent strings are excluded from the technical log. Older events have unknown versions and measurements where absent.
+
+In the scoped audit view, the first-attempt rate counts employees whose first server attempt in the selected day and release succeeded. Pending first attempts are excluded from the denominator. Averages per successful shift movement run from the first recorded attempt to verification. OS rates use completed or expired GPS attempts, excluding escorts and pending attempts. Hourly failures cover all punch attempts, grouped by the start hour in Amman. A later recovery does not erase the failed attempt from these totals. Release grouping uses the verifying server version when available, otherwise the attempt version. A version filter narrows cases and totals while keeping each selected employee’s timeline intact.
+
+### Device clock tolerance
+
+The published clockTolerance setting accepts integer seconds 30, 60 or 120. New and previously saved policies without this field default to 120. The effective workday policy controls both full and basic modes. The readiness screen displays the estimated difference against the current policy.
+
+The phone sends its clock at begin and reports the receipt and verification times in milliseconds. The server anchors the initial sample to the attempt. A consistent round trip up to four seconds establishes a device-minus-server offset interval. Its midpoint must be within tolerance. The full possible age interval must fit the original window of 30 seconds old to 5 seconds ahead. Unstable or missing observations cannot extend the original raw freshness window. Device time is self-reported and cannot independently prove freshness. No client-provided tolerance or diagnostic offset can change the policy.
+
+The technical report displays the configured tolerance, applied offset and calculated age when available. The original GPS timestamp is never rewritten. Attendance uses the server attempt stamp and expires after 60 seconds as before.

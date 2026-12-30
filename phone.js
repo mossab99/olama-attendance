@@ -20,6 +20,8 @@
    var ua=navigator.userAgent||'';
    data.os=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1)?'iOS':/Android/.test(ua)?'Android':'Other';
    data.agent=/Edg/.test(ua)?'Edge':/SamsungBrowser/.test(ua)?'Samsung':/Firefox|FxiOS/.test(ua)?'Firefox':/Chrome|CriOS/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'Other';
+   var version=ua.match(/(?:Android |(?:CPU (?:iPhone )?|iPhone )OS )(\d{1,2})/);
+   if(version&&data.os!=='Other')data.osMajor=Number(version[1]);
    data.interface=lite?'lite':'full';
    return data;
  }
@@ -57,7 +59,14 @@
    flush();
  }
  w.addEventListener('online',flush);
- function help(reason,accuracy,limit){
+ function help(reason,accuracy,limit,detail){
+   if(detail==='clockLimit')return tr('فرق ساعة الهاتف يتجاوز الحد المسموح. فعّل ضبط الوقت تلقائياً ثم أعد فحص الجهاز.','Your clock exceeds the allowed difference. Turn on automatic date and time, then recheck.');
+   if(detail==='unstableClock')return tr('تعذّر تأكيد فرق التوقيت. تحقق من الاتصال وضبط الوقت التلقائي ثم أعد المحاولة.','Could not confirm clock offset. Check your connection and automatic time, then retry.');
+   if(detail==='clockAhead'||detail==='clockBehind')return tr('يبدو أن ساعة الهاتف غير متزامنة مع الخادم. فعّل التاريخ والوقت التلقائيين ثم أعد الفحص.','The phone clock appears out of sync. Enable automatic date and time, then recheck.');
+   if(detail==='oldFix')return tr('وصلت قراءة الموقع بعد انتهاء صلاحيتها. تحقق من الاتصال ثم اطلب قراءة جديدة.','Location reading expired. Check your connection and retry for a new fix.');
+   if(detail==='futureFix'||detail==='badTime')return tr('وقت القراءة غير متوافق مع الخادم. تحقق من الوقت التلقائي وأعد المحاولة.','Location timestamp differs from server time. Check automatic time and retry.');
+   if(detail==='malformed')return tr('بيانات الموقع غير مكتملة. حدّث المتصفح وأعد فحص الموقع.','Incomplete location data. Update your browser and recheck location.');
+   if(detail==='missingFix')return tr('لم تصل قراءة موقع. افحص إذن الموقع والاتصال ثم أعد المحاولة.','No location received. Check permissions and connectivity, then retry.');
    var details=accuracy&&limit?tr('دقة الموقع ','Accuracy ')+Math.ceil(accuracy)+tr(' م والمطلوب ',' m, limit ')+limit+tr(' م. ',' m. '):'';
    return ({
      denied:tr('لم يُسمح بالوصول للموقع. فعّل خدمات الموقع واسمح للمتصفح ولهذا الموقع باستخدامها، ثم أعد المحاولة.','Allow location for the browser and this website, then retry.'),
@@ -83,7 +92,9 @@
      tr(' (ساعات ودقائق). هل تريد تسجيل الانصراف المبكر؟',' (hours and minutes). Clock out early?');
  }
  function request(name,data,cb,retried){
-   if(name==='begin')activeKey=data.key;
+   var sent=Date.now();
+   if(name==='begin'){activeKey=data.key;data.clockSentMs=sent;}
+   if(name==='verify'&&data.clockReceivedMs&&!retried)data.clockSentMs=sent;
    if(name==='begin'||name==='enroll')describe(data);
    var xhr=new XMLHttpRequest(),write=!!data,done=false;
    function fail(message,status,recorded){var error=new Error(message);error.status=status;
@@ -112,6 +123,10 @@
      var result;
      try{result=JSON.parse(xhr.responseText);}catch(e){return fail(xhr.responseURL&&xhr.responseURL.indexOf('wp-login')>=0?session:tr('تعذرت قراءة رد الخادم. حدّث الصفحة.','Invalid server response. Please reload.'),xhr.status);}
      if(xhr.status>=200&&xhr.status<300){
+       if(name==='begin'){
+         result.clockReceivedMs=Date.now();
+         result.rttMs=Math.max(0,result.clockReceivedMs-sent);
+       }
        if(/^state[?&]/.test(name))observe(result);
        return cb(null,result);
      }
@@ -132,29 +147,101 @@
    };
    xhr.send(write?JSON.stringify(data):null);
  }
- function locate(limit,cb){
-   var geo=navigator.geolocation,best,watch,done=false;
-   if(!geo){cb({locationError:'unsupported'});return;}
-   var timer=setTimeout(function(){finish('timeout');},18000);
+ // A GPS retry is a new acquisition within the original punch, never another begin.
+ function locate(limit,cb,attempt,progress){
+   var geo=navigator.geolocation,started=Date.now(),done=false,timer,watch,round=0,generation=0;
+   var best=null,rejected=null,lastError='timeout',punch=!!attempt,history=[],timing={retries:history};
+   var rtt=attempt&&attempt.rttMs||0;
+   var server=attempt&&attempt.serverMs?attempt.serverMs+rtt/2:started;
+   var budget=attempt&&typeof attempt.remainingMs==='number'?Math.max(0,Math.min(24000,attempt.remainingMs-rtt-3000)):24000;
+   if(attempt&&attempt.serverMs){
+     timing.clockDeltaMs=Math.round((attempt.clockReceivedMs||started)-server);
+     timing.rttMs=rtt;
+   }
+   // Match the published policy when choosing samples. The server evaluates
+   // the original timestamp, independently of these client-side estimates.
+   var compensate=attempt&&attempt.clockTolerance&&rtt<=4000&&Math.abs(timing.clockDeltaMs)<=attempt.clockTolerance*1000;
+   function valid(v){return typeof v==='number'&&isFinite(v);}
+   function stop(){
+     generation++;
+     clearTimeout(timer);
+     if(watch!=null){geo.clearWatch(watch);watch=null;}
+   }
+   function ageError(fix){
+     var age=(compensate?Date.now():server+(Date.now()-started))-fix.timestamp;
+     if(age>30000)return 'oldFix';
+     if(age< -5000)return 'futureFix';
+     return '';
+   }
    function finish(reason){
      if(done)return;
-     done=true;clearTimeout(timer);
-     if(watch!=null)geo.clearWatch(watch);
-     cb(best?{reading:best}:{locationError:reason});
+     done=true;stop();
+     // Never let a rejected future sample become usable just by waiting.
+     var candidate=best||rejected;
+     var result={locationError:reason};
+     if(candidate&&reason!=='denied'&&reason!=='cancelled'){
+       if(!best&&!ageError(candidate))result.locationError='futureFix';
+       else result={reading:candidate};
+     }
+     if(punch){
+       timing.rounds=round;timing.sampleMs=Math.max(0,Date.now()-started);
+       result.timing=timing;
+       if(attempt.clockTolerance&&attempt.clockReceivedMs)result.clockReceivedMs=attempt.clockReceivedMs;
+     }else if(result.reading&&ageError(result.reading))result={locationError:'stale'};
+     cb(result);
    }
-   function position(p){
-     var a=p.coords.accuracy;
-     if(a>0&&(!best||a<best.accuracy))best={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:a,timestamp:p.timestamp};
-     if(best&&(!limit||best.accuracy<=limit||!geo.watchPosition))finish();
+   function retry(reason){
+     stop();
+     if(round>=3||Date.now()-started+500>=budget)return finish(reason==='malformed'?'invalid':reason);
+     history.push(reason);
+     timer=setTimeout(next,400);
    }
-   function error(e){finish(({1:'denied',2:'unavailable',3:'timeout'})[e.code]||'unavailable');}
-   var options={maximumAge:0,timeout:18000,enableHighAccuracy:true};
-   try{
-     if(geo.watchPosition){
-       watch=geo.watchPosition(position,error,options);
-       if(done)geo.clearWatch(watch);
-     }else geo.getCurrentPosition(position,error,options);
-   }catch(e){finish('unavailable');}
+   function next(){
+     if(done)return;
+     var left=budget-(Date.now()-started);
+     if(left<=0)return finish(lastError);
+     round++;
+     lastError='timeout';
+     var current=++generation,duration=Math.min(8000,left);
+     if(progress)progress(tr('جارٍ تحديد الموقع · المحاولة ','Getting location · try ')+round+tr(' من 3',' of 3'));
+     function position(p){
+       if(done||current!==generation)return;
+       var coords=p&&p.coords;
+       if(!coords||!valid(coords.latitude)||Math.abs(coords.latitude)>90||!valid(coords.longitude)||Math.abs(coords.longitude)>180||
+         !valid(coords.accuracy)||coords.accuracy<=0||!valid(p.timestamp)||p.timestamp<=0){
+         lastError='malformed';
+         if(!geo.watchPosition)retry(lastError);
+         return;
+       }
+       var fix={lat:coords.latitude,lng:coords.longitude,accuracy:coords.accuracy,timestamp:p.timestamp};
+       // Use the clock estimate only to choose a fix. Never modify its timestamp.
+       var badTime=ageError(fix);
+       if(badTime)rejected=fix;
+       else if(!best||ageError(best)||fix.accuracy<=best.accuracy)best=fix;
+       lastError=badTime||'inaccurate';
+       if(!badTime&&(!limit||fix.accuracy<=limit))return finish();
+       if(!geo.watchPosition)retry(lastError);
+       else if(badTime){
+         // Allow the watch to replace a cached first callback before restarting it.
+         clearTimeout(timer);
+         timer=setTimeout(function(){retry(lastError);},Math.min(800,Math.max(0,budget-(Date.now()-started))));
+       }
+     }
+     function error(e){
+       if(done||current!==generation)return;
+       if(e.code===1)return finish('denied');
+       retry(e.code===2?'unavailable':lastError);
+     }
+     timer=setTimeout(function(){retry(lastError);},duration);
+     var options={maximumAge:0,timeout:duration,enableHighAccuracy:true};
+     try{
+       if(geo.watchPosition){
+         var id=geo.watchPosition(position,error,options);
+         if(done||current!==generation)geo.clearWatch(id);else watch=id;
+       }else geo.getCurrentPosition(position,error,options);
+     }catch(e){if(current===generation)retry('unavailable');}
+   }
+   if(!geo)finish('unsupported');else next();
    return function(){finish('cancelled');};
  }
  var liteLabel=tr('الوضع المبسّط','Basic mode'),fullLabel=tr('الوضع الكامل','Full mode');
@@ -206,10 +293,14 @@
        request(path('readiness','confirm=1'),null,function(error,result){
          if(closed||seq!==id)return;
          if(error)return row('connection',error.message,false);
-         var drift=Math.abs((sent+Date.now())/2-result.now*1000),ok=drift<5000;
+         var received=Date.now(),drift=Math.abs((sent+received)/2-(result.serverMs||result.now*1000));
+         var tolerance=result.clockTolerance||5,ok=drift<=tolerance*1000;
+         var clockText=tr('فرق تقريبي ','Estimated difference ')+Math.round(drift/100)/10+tr(' ث · الحد ',' s · limit ')+tolerance+tr(' ث',' s');
+         if(received-sent>4000){ok=false;clockText=tr('اتصال بطيء، أعد الفحص','Slow connection. Recheck.');}
+         else if(!ok)clockText+=tr(' · فعّل الوقت التلقائي',' · Enable automatic time');
          row('connection',result.secure?'HTTPS':tr('افتح الرابط الآمن HTTPS','Use HTTPS'),result.secure);
          row('cookie',result.cookie?tr('متاح','Available'):tr('اسمح بملفات تعريف الارتباط واستخدم نافذة عادية.','Allow cookies and use a regular tab.'),result.cookie);
-         row('clock',ok?tr('متزامن','In sync'):tr('تحقق من ضبط الوقت تلقائياً','Check automatic date and time'),ok);
+         row('clock',clockText,ok);
          limit=result.accuracy;
          gps.disabled=!navigator.geolocation||!result.secure;
          if(submit)submit.disabled=!result.secure||!result.cookie;
@@ -229,7 +320,10 @@
          if(closed||result.locationError==='cancelled')return;
          gps.disabled=false;
          var reading=result.reading;
-         if(!reading)return row('location',result.locationError==='timeout'?tr('انتهت المهلة. أعد المحاولة في مكان مكشوف.','Timed out. Retry in an open area.'):guide,false);
+         if(!reading){
+           var reason=result.locationError==='futureFix'?'stale':result.locationError;
+           return row('location',reason==='denied'?guide:help(reason),false);
+         }
          var precise=!limit||reading.accuracy<=limit;
          row('location',Math.ceil(reading.accuracy)+tr(' م',' m')+(limit?tr(' · الحد ',' · limit ')+limit+tr(' م',' m'):'')+(precise?'':' · '+guide),limit?precise:null);
        });
@@ -327,11 +421,11 @@
            if(error)return fail(error);
            if(result.outcome==='inside'||result.outcome==='escort')return load('✓ '+label(a));
            failure={key:a.key,ref:result.ref};bad=true;
-           notice=tr('لم يتم التسجيل. ','Punch failed. ')+help(result.outcome,data.reading&&data.reading.accuracy,attempt.accuracy)+' · '+tr('محاولة رقم ','Attempt #')+result.ref;
+           notice=tr('لم يتم التسجيل. ','Punch failed. ')+help(result.outcome,data.reading&&data.reading.accuracy,attempt.accuracy,result.detail)+' · '+tr('محاولة رقم ','Attempt #')+result.ref;
            render();
          });
        }
-       if(attempt.gps)locate(attempt.accuracy,verify);else verify({});
+       if(attempt.gps)locate(attempt.accuracy,verify,attempt,start);else verify({});
      });
    }
    var loaded=Date.now();

@@ -34,7 +34,7 @@ function enroll($c,$e,$p=[]){
     $token=bin2hex(random_bytes(32));
     $expires=time()+86400*($c['validity']??365);
     $code=(string)random_int(100000,999999);
-    put('browser',$e,today(),compact('expires','code')+phoneInfo($p)+['uid'=>get_current_user_id(),'digest'=>hash('sha256',$token),'status'=>'pending']);
+    put('browser',$e,today(),['release'=>ATTENDANCE_RELEASE]+compact('expires','code')+phoneInfo($p)+['uid'=>get_current_user_id(),'digest'=>hash('sha256',$token),'status'=>'pending']);
     check(setcookie('__Host-oa',$token,['expires'=>$expires,'secure'=>true,'path'=>'/','httponly'=>true,'samesite'=>'Lax']));
     return compact('code');
 }
@@ -64,7 +64,7 @@ function browserDecision($e,$p){
         foreach($all as $id=>$old)if(in_array($old['status'],['approved','suspended']))
             put('browser',$e,today(),['ref'=>$id,'status'=>'revoked','reason'=>$reason]);
     }
-    return put('browser',$e,today(),compact('ref','status','reason'));
+    return put('browser',$e,today(),['release'=>ATTENDANCE_RELEASE]+compact('ref','status','reason'));
 }
 function punch($op,$c,$e,$p){
     allow(is_ssl()&&($c['mode']==='active'||($c['mode']==='pilot'&&in_array($e,$c['pilot'],true))));
@@ -77,7 +77,7 @@ function punch($op,$c,$e,$p){
         $a=last(array_filter($attempts,fn($a)=>$a['token']===($p['token']??'')));
         allow($a&&$a['actor']==get_current_user_id()&&$a['browser']===$browser);
         $ref=$a['id'];$d=$a['day'];
-        foreach(rows('result',$e,$d,$d) as $r)if($r['ref']===$ref)return ['outcome'=>$r['outcome'],'ref'=>$ref];
+        foreach(rows('result',$e,$d,$d) as $r)if($r['ref']===$ref)return ['outcome'=>$r['outcome'],'ref'=>$ref,'detail'=>$r['metrics']['detail']??null];
         if($now-$a['stamp']>60)rejectIssue($e,'expiredAttempt','انتهت مهلة التحقق. حدّث السجل وتأكد من اتصالك ثم أعد المحاولة.',409,['key'=>$a['key'],'attempt'=>(int)$a['id']]+phoneInfo($a),$d);
     }else{
         if(count(array_filter($attempts,fn($a)=>$now-$a['stamp']<60))>=6)rejectIssue($e,'throttled','تكررت محاولة التسجيل. راجع سجل اليوم وانتظر دقيقة قبل المحاولة مجدداً.',429,['key'=>movementKey($p['key']??'')]+$info);
@@ -102,20 +102,28 @@ function punch($op,$c,$e,$p){
     if(!$action||$action['key']!==$requested)rejectIssue($e,'window','هذه الحركة غير متاحة الآن. راجع وقت الدوام وحركات اليوم ثم حدّث السجل أو اطلب تصحيحاً.',409,['key'=>movementKey($requested),'attempt'=>(int)($a['id']??0)]+$info,$d);
     $key=$action['key'];$gps=$action['gps'];
     $version=hash('sha256',serialize([$c['_version'],$day['slots'],$day['events'],$action]));
+    $policy=workPolicy($c,$d);
+    $tolerance=clockTolerance($policy);
     if($op==='begin'){
-        $accuracy=$gps?workPolicy($c,$d)['sites'][$action['site']]['accuracy']:null;
+        $accuracy=$gps?$policy['sites'][$action['site']]['accuracy']:null;
         $previous=last($attempts);
         if($previous&&$previous['browser']===$browser&&$previous['version']===$version&&$previous['day']===$d&&$now-$previous['stamp']<60){
             $done=array_filter(rows('result',$e,$d,$d),fn($r)=>$r['ref']===$previous['id']);
-            if(!$done)return ['token'=>$previous['token'],'gps'=>$gps,'accuracy'=>$accuracy];
+            if(!$done)return ['token'=>$previous['token'],'gps'=>$gps,'accuracy'=>$accuracy]+clockSample((int)$previous['stamp'],$tolerance);
         }
         $token=bin2hex(random_bytes(24));
         $interface=($p['interface']??'')==='lite'?'lite':'full';
-        put('attempt',$e,$d,compact('token','browser','version','key','gps','interface')+$info);
-        return compact('token','gps','accuracy');
+        $sample=clockSample($now,$tolerance);
+        $anchor=$gps?clockAnchor($p,$sample['serverMs']):[];
+        put('attempt',$e,$d,['release'=>ATTENDANCE_RELEASE]+$anchor+compact('token','browser','version','key','gps','interface')+$info);
+        return compact('token','gps','accuracy')+$sample;
     }
     if($version!==$a['version'])rejectIssue($e,'changed','تغيّر جدول الدوام أثناء المحاولة. حدّث السجل وتحقق من الحركة المتاحة.',409,['attempt'=>(int)$a['id']]+compact('key')+$info,$d);
-    $outcome=$gps?geo(workPolicy($c,$d)['sites'][$action['site']],$p['reading']??[],$now):'escort';
+    $site=$gps?$policy['sites'][$action['site']]:null;
+    $verifyMs=(int)round(microtime(true)*1000);
+    $clock=$gps?assessClock($a,$p,$verifyMs,$tolerance):[];
+    $checkTime=isset($clock['appliedMs'])?$verifyMs/1000:$now;
+    $outcome=$gps?geo($site,$p['reading']??[],$checkTime,$clock):'escort';
     // Browser-reported errors only refine failed readings, never authorize a punch.
     if($outcome==='invalid'&&empty($p['reading'])&&in_array($p['locationError']??null,['denied','unavailable','timeout','unsupported'],true))
         $outcome=$p['locationError'];
@@ -123,8 +131,9 @@ function punch($op,$c,$e,$p){
         check(!isset($day['events'][$key]),'مسجل مسبقاً',409);
         put('event',$e,$d,compact('ref','key','outcome','browser','version')+['effective'=>(int)$a['stamp'],'assignment'=>$day['slots'],'site'=>$action['site']]);
     }
-    put('result',$e,$d,compact('ref','outcome')+['interface'=>$a['interface']??null]);
-    return compact('outcome','ref');
+    $metrics=$gps?gpsMetrics($site,$p,$checkTime,$outcome,$clock):null;
+    put('result',$e,$d,compact('ref','outcome','metrics')+['interface'=>$a['interface']??null,'release'=>ATTENDANCE_RELEASE]);
+    return compact('outcome','ref')+['detail'=>$metrics['detail']??null];
 }
 function submit($c,$e,$d,$p){
     editable($e,$d);
@@ -267,7 +276,7 @@ function dispatch($op,$p){
         if(is_ssl())setcookie('__Host-oa-check',$confirm?'':'1',[
             'expires'=>time()+($confirm?-60:60),'secure'=>true,'path'=>'/','httponly'=>true,'samesite'=>'Lax'
         ]);
-        return ['now'=>time(),'secure'=>is_ssl(),'cookie'=>$confirm&&$cookie,
+        return ['now'=>time(),'serverMs'=>(int)round(microtime(true)*1000),'clockTolerance'=>clockTolerance(workPolicy($c,today())),'secure'=>is_ssl(),'cookie'=>$confirm&&$cookie,
             'accuracy'=>workPolicy($c,today())['sites']['school']['accuracy']??null];
     }
     if($op==='ledger'){
@@ -291,6 +300,8 @@ function dispatch($op,$p){
         $settings=$p['settings']??null;
         if(is_array($settings))unset($settings['_version'],$settings['_published']);
         check(is_array($settings)&&strlen(wp_json_encode($settings))<1000000);
+        validateClockTolerance($settings);
+        $settings['clockTolerance']??=120;
         if(isset($settings['sites']['school'])){
             $settings['sites']['school']=CAMPUS+$settings['sites']['school'];
         }

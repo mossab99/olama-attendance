@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.3.4
+ * Version: 0.3.5
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -56,7 +56,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.4',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.5',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){

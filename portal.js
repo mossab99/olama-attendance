@@ -250,7 +250,7 @@ function month(rows){
 }
 let area='staff', search='', kind='all', sheetPage=0;
 const pageSize=12;
-function clearFilters(){issueFilter='all';search='';kind='all';sheetPage=0;}
+function clearFilters(){issueVersion='all';issueFilter='all';search='';kind='all';sheetPage=0;}
 const reportTypes={all:'كل الحالات',attention:'تحتاج متابعة',exit:'خروج غير مسجّل',present:'سجّل الحضور',missing:'دخول غير مسجّل',late:'تأخر بعد السماح',leave:'إجازة',open:'دوام جارٍ',pending:'طلبات معلّقة',conflict:'تعارض التكليف',extra:'وقت إضافي',none:'بلا جدول'};
 function flags(r){
  const due=r.leave?[]:r.slots.filter(s=>(s.authorizedStart||s.start)<=report.cutoff);
@@ -274,6 +274,7 @@ function dayLabel(r){
 }
 let issueFilter='all';
 const issueTitles={
+ clockLimit:'فرق الساعة يتجاوز الحد',unstableClock:'تعذّر تأكيد فرق الساعة',oldFix:'قراءة موقع قديمة',futureFix:'وقت القراءة يسبق الخادم',badTime:'طابع زمني غير صالح',clockAhead:'ساعة الجهاز متقدمة على الأرجح',clockBehind:'ساعة الجهاز متأخرة على الأرجح',missingFix:'لم تصل قراءة موقع',malformed:'بيانات موقع غير مكتملة',
  opened:'فتح دوامي',pending:'طلب اعتماد المتصفح',approved:'تمت مطابقة الرمز واعتماد المتصفح',rejected:'رُفض طلب الاعتماد',suspended:'أُوقف المتصفح',revoked:'أُلغي الاعتماد',
  codeMismatch:'رمز المطابقة غير صحيح',codeFormat:'صيغة الرمز غير صحيحة',accountChanged:'تغيّر حساب الموظف',enrollLimit:'تجاوز حد طلبات الاعتماد',
  browserInUse:'المتصفح مرتبط بحساب آخر',cookieMissing:'لم يتعرّف النظام على المتصفح',storageBlocked:'تعذّر حفظ ملف الاعتماد',unrecognized:'محاولة من متصفح غير معتمد',
@@ -291,26 +292,83 @@ function categoryOf(p){
  if(['denied','unavailable','timeout','unsupported','inaccurate','boundary','outside','invalid','stale'].includes(p.reason))return 'location';
  return 'other';
 }
+let issueVersion='all';
+const releaseName=v=>v==='unknown'?'إصدار غير موثّق':v==='all'?'كل الإصدارات':v;
+const matchesVersion=p=>issueVersion==='all'||(p.release||'unknown')===issueVersion;
+const matchesIssue=p=>matchesVersion(p)&&(issueFilter==='all'||categoryOf(p)===issueFilter);
+const reasonName=k=>issueTitles[k]||k;
+function diagnosticLine(event){
+ const m=event.metrics;
+ if(!m)return '';
+ const seconds=ms=>Math.round(ms/10)/100+' ث';
+ const parts=['المتصفح معتمد عند التحقق'];
+ if(event.reason==='denied')parts.push('إذن الموقع مرفوض');
+ else if(m.accuracy!=null)parts.push('وصلت قراءة موقع');
+ else parts.push('إذن الموقع غير مؤكد');
+ if(m.accuracy!=null)parts.push('الدقة '+m.accuracy+' م');
+ if(m.limit!=null)parts.push('المطلوب ≤ '+m.limit+' م');
+ if(m.ageMs!=null)parts.push(m.ageMs<0?'القراءة تسبق الخادم بـ '+seconds(-m.ageMs):'عمر القراءة '+seconds(m.ageMs));
+ if(m.clockDeltaMs!=null)parts.push('فرق ساعة الجهاز التقريبي '+(m.clockDeltaMs>0?'+':'')+seconds(m.clockDeltaMs));
+ if(m.tolerance!=null)parts.push('حد فرق الساعة ±'+m.tolerance+' ث');
+ if(m.appliedMs!=null)parts.push('فرق الساعة المعوّض '+seconds(m.appliedMs),'عمر القراءة بعد التعويض '+seconds(m.adjustedAgeMs));
+ else if(m.clockIssue)parts.push('لم يُطبّق تعويض الساعة');
+ if(m.rttMs!=null)parts.push('زمن الاتصال '+m.rttMs+' مللي ثانية'+(m.rttMs>4000?' · تقدير الساعة غير موثوق':''));
+ if(m.sampleMs!=null)parts.push('تحديد الموقع '+seconds(m.sampleMs));
+ if(m.rounds)parts.push('جولات تحديد الموقع '+m.rounds);
+ if(m.retries?.length)parts.push('سبب الإعادة '+m.retries.map(reasonName).join('، '));
+ return parts.length?'<small class="oa-readings">'+esc(parts.join(' · '))+'</small>':'';
+}
+function punchOverview(all){
+ const groups=report.punchStats||{};
+ const versions=[...new Set(['all',...Object.keys(groups),...all.map(p=>p.release||'unknown')])];
+ if(!versions.includes(issueVersion))issueVersion='all';
+ const picker='<div class="line"><h3>أداء التسجيل</h3>'+selectField('إصدار دوامي','issueVersion',versions.map(k=>[k,releaseName(k)]),issueVersion)+'</div>';
+ const stats=groups[issueVersion];
+ if(!stats)return picker+'<p>لا توجد محاولات تسجيل لهذا الإصدار في اليوم المحدد.</p>';
+ const pct=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—';
+ const mean=n=>stats.completed?(n/stats.completed).toFixed(1):'—';
+ const count=stats.employees-stats.firstPending;
+ const numbers=[
+  ['موظفون حاولوا التسجيل',stats.employees,stats.attempts+' محاولة · '+stats.pending+' قيد التحقق'],
+  ['نجاح أول محاولة للموظف',pct(stats.firstSuccess,count),stats.firstSuccess+' من '+count+' موظفاً'],
+  ['محاولات حتى النجاح',mean(stats.triesToSuccess),'متوسط لكل حركة ناجحة'],
+  ['متوسط زمن النجاح',mean(stats.secondsToSuccess)+' ث',stats.completed+' حركات ناجحة'],
+  ['نجاح بعد إعادة تلقائية',stats.recovered,'دون ضغطة إضافية']
+ ];
+ const summary='<div class="oa-numbers">'+numbers.map(([title,value,note])=>'<div>'+title+'<strong dir="ltr">'+value+'</strong><small>'+note+'</small></div>').join('')+'</div>';
+ function chart(title,entries,scale){
+   const max=scale||Math.max(1,...entries.map(x=>x[2]));
+   return '<div><b>'+title+'</b>'+(entries.map(([label,value,n])=>'<div class="oa-meter"><span>'+esc(label)+'</span><bdi dir="ltr">'+esc(value)+'</bdi><progress max="'+max+'" value="'+n+'"></progress></div>').join('')||'<p>لا توجد بيانات</p>')+'</div>';
+ }
+ const devices=Object.entries(stats.devices).map(([os,x])=>[({Other:'أخرى',Unknown:'غير معروف'})[os]||os,pct(x.success,x.total)+' · '+x.success+'/'+x.total,100*x.success/x.total]);
+ const causes=Object.entries(stats.reasons).sort((a,b)=>b[1]-a[1]).map(([k,n])=>[reasonName(k),n,n]);
+ const hours=Object.entries(stats.hours).sort().map(([h,n])=>[h,n,n]);
+ return picker+summary+'<div class="oa-charts">'+chart('نجاح محاولات الموقع حسب النظام',devices,100)+chart('أسباب تعثّر محاولات الموقع',causes)+chart('تعثّر التسجيل حسب الساعة · عمّان',hours)+'</div>'+
+  '<p class="oa-log-note">تشمل الإخفاقات المحاولات التي نجحت بعدها حركة لاحقة. تُستبعد المحاولات الجارية من نسب النجاح. جولات تحديد الموقع ضمن الضغطة الواحدة لا تُحسب كمحاولات مستقلة.</p>';
+}
 function issueMetrics(){
- const all=(report.issues||[]).flatMap(u=>u.problems);
- return '<div class="oa-issue-metrics">'+Object.entries(categories).map(([key,title])=>
+ const events=(report.issues||[]).flatMap(u=>u.problems);
+ const overview=punchOverview(events);
+ const all=events.filter(matchesVersion);
+ return '<section class="oa-overview">'+overview+'</section><h3>المشاكل التقنية حسب الحالة</h3><div class="oa-issue-metrics">'+Object.entries(categories).map(([key,title])=>
   button('<b>'+all.filter(p=>categoryOf(p)===key).length+'</b>'+title,'issueFilter',key,issueFilter===key?'selected':'')
  ).join('')+'</div><p class="oa-log-note">الأعداد تُمثّل المحاولات المتعثرة في التاريخ المحدد. اختر فئة للتصفية. وقت المحاولة للمراجعة ولا يغيّر وقت الحضور.</p>';
 }
-function issueEvent(event){
+function issueEvent(event,expanded=false){
  const [index,movement]=event.key?event.key.split('-'):[];
  const heading=movement?'الفترة '+(Number(index)+1)+' · '+L(movement)+' · ':'';
- const meta=[event.os,event.agent,event.interface?(event.interface==='lite'?'مبسّط':'كامل'):'',event.ref?'#'+event.ref:''].filter(Boolean);
- return '<span><b>'+heading+esc(issueTitles[event.reason]||event.reason)+'</b>'+
+ const meta=[event.os&&[event.os,event.osMajor].filter(Boolean).join(' '),event.agent,releaseName(event.release||'unknown'),event.interface?(event.interface==='lite'?'مبسّط':'كامل'):'',event.ref?'#'+event.ref:''].filter(Boolean);
+ return '<span><b>'+heading+esc(reasonName(event.metrics?.detail||event.reason))+'</b>'+
    (meta.length?'<small>'+esc(meta.join(' · '))+'</small>':'')+
-   (event.day&&event.day!==date?'<small>'+esc(event.day)+'</small>':'')+
+   (expanded?diagnosticLine(event):'')+(event.day&&event.day!==date?'<small>'+esc(event.day)+'</small>':'')+
    (event.reported?'<small>وقت الجهاز غير المؤكد '+time(event.reported)+'</small>':'')+'</span>';
 }
 function issueCard(u){
- const filtered=u.problems.filter(p=>issueFilter==='all'||categoryOf(p)===issueFilter);
+ const filtered=u.problems.filter(matchesIssue);
+ const open=u.problems.filter(p=>matchesVersion(p)&&!p.resolved).length;
  const latest=filtered.filter(p=>!p.resolved).pop()||filtered[filtered.length-1]||u.problems[u.problems.length-1];
  const category=categoryOf(latest);
- const tip=category==='location'?phone.help(latest.reason):category==='code'?'تحقق من الحساب وطابق رقم الطلب قبل إدخال الرمز على الجهاز المعتمد للإدارة.':
+ const tip=category==='location'?phone.help(latest.reason,latest.metrics?.accuracy,latest.metrics?.limit,latest.metrics?.detail):category==='code'?'تحقق من الحساب وطابق رقم الطلب قبل إدخال الرمز على الجهاز المعتمد للإدارة.':
    category==='browser'?'افتح دوامي في المتصفح الأصلي وراجع فحص جاهزية الجهاز.':
    category==='resolved'?'نجحت العملية لاحقاً. راجع وقت المحاولة الأولى عند تقييم التأخر.':'راجع الاتصال ونافذة التسجيل وسجل الحركات قبل طلب التصحيح.';
  const attempts=new Map();
@@ -320,10 +378,10 @@ function issueCard(u){
    const recorded=success&&u.timeline.find(e=>e.reason==='started'&&e.ref===success.ref);
    return '<div class="oa-first"><b>الفترة '+(Number(index)+1)+' · '+L(movement)+'</b><div>أول محاولة على الخادم <bdi>'+time(first)+'</bdi> · '+(recorded?'وقت التسجيل <bdi>'+time(recorded.stamp)+'</bdi>':'لم تنجح حركة التسجيل')+'</div></div>';
  }).join('');
- return '<details class="oa-case"><summary><span>'+esc(u.name)+' · '+esc(u.eid)+'</span><span class="oa-phase '+(u.open?'attention':'active')+'">'+(u.open?(u.open>1?'متكررة · ':'تحتاج متابعة · ')+u.open:'تم الحل')+'</span>'+
+ return '<details class="oa-case"><summary><span>'+esc(u.name)+' · '+esc(u.eid)+'</span><span class="oa-phase '+(open?'attention':'active')+'">'+(open?(open>1?'متكررة · ':'تحتاج متابعة · ')+open:'تم الحل')+'</span>'+
   '<div class="oa-entry"><bdi>'+time(latest.stamp)+'</bdi>'+issueEvent(latest)+'</div></summary>'+
-  times+'<p>'+esc(tip)+'</p><h3>تسلسل الأحداث · '+u.problems.length+' حالات تعثّر</h3><ol>'+
-  u.timeline.map(e=>'<li class="oa-entry '+(e.failure?'oa-warning':'')+'"><bdi>'+time(e.stamp)+'</bdi>'+issueEvent(e)+'</li>').join('')+'</ol></details>';
+  times+'<p>'+esc(tip)+'</p><h3>تسلسل الأحداث لكل الإصدارات · '+u.problems.length+' حالات تعثّر</h3><ol>'+
+  u.timeline.map(e=>'<li class="oa-entry '+(e.failure?'oa-warning':'')+'"><bdi>'+time(e.stamp)+'</bdi>'+issueEvent(e,true)+'</li>').join('')+'</ol></details>';
 }
 
 function monitor(){
@@ -359,7 +417,7 @@ function filteredItems(){
  const q=normalizeName(search.trim());
  const items=area==='morning'?Object.entries(report.morning||{}).flatMap(([group,names])=>names.map(name=>({name,group}))):report[area]||[];
  return items.filter(u=>(!q||normalizeName([u.name,u.eid,u.actor,u.kind,u.status&&L(u.status)].join(' ')).includes(q))&&
- (area!=='issues'||issueFilter==='all'||u.problems.some(p=>categoryOf(p)===issueFilter))&&(kind==='all'||(u.row&&flags(u.row)[kind])));
+ (area!=='issues'||u.problems.some(matchesIssue))&&(kind==='all'||(u.row&&flags(u.row)[kind])));
 }
 function staffTable(items){
  const daily=has('view');
@@ -389,7 +447,7 @@ function itemHtml(u){
  case 'devices':return card('<div class="line"><b>'+esc(u.name)+'</b>'+L(u.status)+'</div>'+requestNumber(u.ref)+' · '+new Date(u.stamp*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman'})+' '+clockLabel(u.stamp)+' '+({pending:['approved','rejected'],approved:['suspended','revoked'],suspended:['revoked']}[u.status]||[]).map(v=>button(L(v),'browser',u.eid+'|'+u.ref+'|'+v)).join(''));
  case 'accounts':return '<details><summary>'+esc(u.name)+'</summary>'+button('حركات الرصيد','ledger',u.eid)+balances(u.balance,u.eid)+'</details>';
  case 'morning':return card(esc(u.name)+' · '+({present:'حضور',missing:'غير مؤكد',boarding:'صعود غير مسجل',leave:'إجازة',late:'متأخر'})[u.group]);
- case 'audit':if(u.kind==='result')return card(esc(u.name)+' · '+time(u.stamp)+' · '+tr('محاولة تسجيل رقم ','Punch attempt #')+esc(u.ref)+' · <b>'+L(u.outcome)+'</b>'+(u.interface?' · '+(u.interface==='lite'?tr('مبسّط','Basic'):tr('كامل','Full')):''));
+ case 'audit':if(u.kind==='result')return card(esc(u.name)+' · '+time(u.stamp)+' · '+tr('محاولة تسجيل رقم ','Punch attempt #')+esc(u.ref)+' · '+esc(releaseName(u.release||'unknown'))+' · <b>'+L(u.outcome)+'</b>'+(u.interface?' · '+(u.interface==='lite'?tr('مبسّط','Basic'):tr('كامل','Full')):''));
  return card(esc(u.name)+' · '+time(u.stamp)+' · '+esc(u.kind)+' #'+u.id+' · '+esc(u.actor)+' '+L(u.status||u.outcome));
  }
 }
@@ -402,7 +460,7 @@ function renderList(printing=false){
  const start=printing?0:sheetPage*pageSize;
  const items=printing?all:all.slice(start,start+pageSize);
  const note={staff:has('view')?tr('آخر تحديث ','Last updated ')+time(report.cutoff)+(report.later?tr(' · فترات لاحقة فائتة ',' · Later missed periods ')+report.later:''):'',queue:'طلبات التاريخ المحدد والمعلّقة من جميع الأيام',morning:'التقرير المحفوظ · 08:00'}[area]||'';
- const filtered=kind!=='all'||search||issueFilter!=='all';
+ const filtered=kind!=='all'||search||issueFilter!=='all'||issueVersion!=='all';
  const count=total?(start+1)+' – '+(start+items.length)+tr(' من ',' of ')+total:'0 نتائج';
  target.innerHTML=(printing?'<h3>'+esc(root.querySelector('.mlinks .current').textContent)+' · '+esc(date)+' · '+esc(reportTypes[kind])+' '+esc(search)+'</h3>':'')+'<div class="mbar minfo"><span role="status">'+count+'</span>'+note+(filtered?button('مسح الفلاتر','resetList'):'')+(area==='morning'?button('عرض تقرير 08:00','digest'):'')+'</div>'+
  (items.length?(area==='staff'?staffTable(items):items.map(itemHtml).join('')):'<p class="mempty">'+(filtered?'لا توجد نتائج مطابقة.':area==='morning'?'لا يوجد تقرير محفوظ لهذا الحساب في التاريخ المحدد.':'لا توجد سجلات لعرضها.')+'</p>')+
@@ -444,6 +502,7 @@ function initModel(){
  panel=0;
  model=cloneSettings(settings.draft||(settings.version?settings.settings:{mode:'off',validity:365,late:10,early:5,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}));
  for(const k of ['sites','scope','balances'])model[k]={...model[k]};
+ if(model.clockTolerance==null)model.clockTolerance=120;
  model.sites.school={radius:100,accuracy:35,...model.sites.school,...settings.campus};
  if(!model.plans.length)model.plans.push(newPlan());
  model.plans.forEach((p,i)=>p.name=p.name??tr('جدول ','Schedule ')+(i+1));selectedPlan=0;scopeUser=String(settings.staff[0]?.uid||'');balanceUser=settings.staff[0]?.eid||'';
@@ -501,7 +560,10 @@ function fields(){
  const num=(title,k,val,max,min=0)=>input(title,k,'number',val,'min="'+min+'" max="'+max+'"');
  switch(panel){
  case 0:return selectField('حالة التسجيل عند النشر','mode',Object.entries(modes),c.mode)+
- '<div class="campus">'+icon('school')+' <b>أكاديمية علماء المستقبل</b><p>موقع المدرسة الثابت</p><bdi dir="ltr">'+esc(site.lat)+', '+esc(site.lng)+'</bdi></div><div class="pair">'+num('نصف القطر بالمتر','radius',site.radius,5000,1)+num('أقصى خطأ بالمتر','accuracy',site.accuracy,500,1)+'</div>';
+ '<div class="campus">'+icon('school')+' <b>أكاديمية علماء المستقبل</b><p>موقع المدرسة الثابت</p><bdi dir="ltr">'+esc(site.lat)+', '+esc(site.lng)+'</bdi></div><div class="pair">'+num('نصف القطر بالمتر','radius',site.radius,5000,1)+num('أقصى خطأ بالمتر','accuracy',site.accuracy,500,1)+'</div>'+
+ selectField(tr('التسامح مع اختلاف توقيت الجهاز','Device clock tolerance'),'clockTolerance',
+   [[30,tr('صارم · 30 ثانية','Strict · 30 seconds')],[60,tr('متوازن · 60 ثانية','Balanced · 60 seconds')],[120,tr('مرن · 120 ثانية (الافتراضي)','Flexible · 120 seconds (default)')]],c.clockTolerance)+
+ '<p>'+tr('ينطبق على فرق الساعة فقط. يجب أن تكون قراءة الموقع خلال آخر 30 ثانية. يُعتمد وقت الخادم لتسجيل الدوام.','Only the clock difference is compensated. Location must be at most 30 seconds old. Attendance uses server time.')+'</p>';
  case 1:return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length>1?button('حذف الجدول','removePlan'):'')+
  '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||tr('جدول ','Schedule ')+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
  '<div class="days">'+['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'].map((n,i)=>'<label><input type="checkbox" name="weekday" value="'+i+'" '+(p.days.includes(i)?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
@@ -511,14 +573,14 @@ function fields(){
  case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في إدارة المستخدمين.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return policyEditor(c);
  case 6:return recipientPanel();
- case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · المشاركون في التجربة ',' m · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
+ case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
 function collect(){
  const f=root.querySelector('#oaeditor');if(!f)return;
  const data=new FormData(f),c=model,p=c.plans[selectedPlan];
  const number=k=>data.get(k)===''?null:Number(data.get(k));
- if(panel===0){c.mode=data.get('mode');for(const k of ['radius','accuracy'])c.sites.school[k]=number(k);}
+ if(panel===0){c.mode=data.get('mode');c.clockTolerance=number('clockTolerance');for(const k of ['radius','accuracy'])c.sites.school[k]=number(k);}
  if(panel===1)Object.assign(p,{name:data.get('title'),priority:number('priority'),from:data.get('from'),to:data.get('to'),days:data.getAll('weekday').map(Number),staff:data.getAll('member'),shifts:data.getAll('start').map((a,i)=>[a,data.getAll('finish')[i],p.shifts[i]?.[2]||'school'])});
  if(panel===2)for(const k of ['late','early','window','validity'])c[k]=number(k);
  if(panel===2)c.permissions=Object.fromEntries(Object.keys(permissionFields).filter(k=>data.get(k)!=='').map(k=>[k,number(k)]));
@@ -546,6 +608,7 @@ function validateModel(){
  for(const [k,min,max] of [['validity',1,730],['window',1,240],['late',0,120],['early',0,120]]){
   if(!Number.isInteger(c[k])||c[k]<min||c[k]>max)return [2,'أدخل قيماً صحيحة لسياسات الدوام'];
  }
+ if(![30,60,120].includes(c.clockTolerance))return [0,tr('تحقق من فرق توقيت الجهاز','Check device clock tolerance')];
  if(!(s.radius>=1&&s.radius<=5000&&s.accuracy>=1&&s.accuracy<=500))return [0,'تحقق من نصف القطر ودقة الموقع'];
  for(const [i,p] of c.plans.entries()){
   if(!p.name||!p.from||!p.to||p.to<p.from||!p.days.length||!p.staff.length||p.shifts.some(([a,b])=>!a||!b||a===b)){
@@ -638,11 +701,11 @@ async function punch(key){
    const button=root.querySelector('.hero [data-op="punch"]');
    const title=button?.textContent;
    if(button)button.textContent=tr('جارٍ تحسين دقة الموقع…','Getting a precise location…');
-   try{location=await new Promise(resolve=>phone.locate(attempt.accuracy,resolve));}
+   try{location=await new Promise(resolve=>phone.locate(attempt.accuracy,resolve,attempt,text=>{if(button)button.textContent=text;}));}
    finally{if(button)button.textContent=title;}
  }
  const result=await api('verify',{token:attempt.token,...location});
- const message=phone.help(result.outcome,location.reading?.accuracy,attempt.accuracy);
+ const message=phone.help(result.outcome,location.reading?.accuracy,attempt.accuracy,result.detail);
  if(!['inside','escort'].includes(result.outcome)){
    punchFeedback(false,tr('لم يتم التسجيل · ','Punch failed · ')+message+' · '+tr('محاولة رقم ','Attempt #')+result.ref,
      button(tr('فحص جاهزية الجهاز','Device readiness'),'checkDevice')+button(tr('طلب تصحيح','Request correction'),'failedCorrection',result.ref+'|'+a.key));
@@ -830,6 +893,10 @@ root.onclick=ev=>{
 };
 root.onchange=ev=>{
  const t=ev.target;
+ if(t.name==='issueVersion'){
+   issueVersion=t.value;issueFilter='all';sheetPage=0;
+   root.querySelector('.body').innerHTML=monitor();renderList();return;
+ }
  if(t.name==='reportType')filterReport();
  if(page==='settings'&&['plan','scopeUser','balanceUser','jump'].includes(t.name)){
   collect();

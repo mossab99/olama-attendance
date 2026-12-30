@@ -31,7 +31,7 @@ function monitor($c,$d,$p,$export){
     allow($view||$final||can('manage_browsers')||can('transport')||can('review')||can('leave')||can('overtime'));
     if($export)allow(can('export')&&($view||$final));
     $digest=['missing'=>[],'leave'=>[],'late'=>[],'boarding'=>[]];
-    $staff=[];$queue=[];$devices=[];$due=$arrived=$later=0;$audit=[];$issues=[];
+    $staff=[];$queue=[];$devices=[];$due=$arrived=$later=0;$audit=[];$issues=[];$punchStats=[];$now=time();
     $cutoff=isset($p['cutoff'])?min(time(),at($d,$p['cutoff'])):time();
     foreach(roster() as $person){
         $e=$person['eid'];
@@ -46,10 +46,14 @@ function monitor($c,$d,$p,$export){
                 if($r['type']==='leave'&&!can('leave'))unset($r['evidence'],$r['reason'],$r['history'],$r['decision'],$r['recommendation']['reason']);
                 $queue[]=$person+$r;
             }
-        if(!$export&&can('audit')&&($historyLog=reviewHistory($e,$d,rows(null,$e,$d,$d))))
-            $issues[]=['name'=>$person['name'],'eid'=>$e]+$historyLog;
-        if(!$export&&can('audit'))foreach(rows(null,$e,$d,$d) as $r)
-            $audit[]=$person+array_intersect_key($r,array_flip(['kind','actor','stamp','id','status','outcome','ref','interface']));
+        if(!$export&&can('audit')){
+            $events=rows(null,$e,$d,$d);
+            countPunches($punchStats,$events,$now);
+            if($historyLog=reviewHistory($e,$d,$events))
+                $issues[]=['name'=>$person['name'],'eid'=>$e]+$historyLog;
+            foreach($events as $r)
+                $audit[]=$person+array_intersect_key($r,array_flip(['kind','actor','stamp','id','status','outcome','ref','interface','release']));
+        }
         if(!$view){
             if($final&&in_array($stage,['approve','close'])){
                 $totals=[];
@@ -87,5 +91,5 @@ function monitor($c,$d,$p,$export){
             $accounts[]=$person+['balance'=>balance($c,$person['eid'],substr($d,0,4))];
     }
     $morning=readDigest($c,$d);
-    return compact('board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit','issues');
+    return compact('board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit','issues','punchStats');
 }
