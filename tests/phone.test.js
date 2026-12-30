@@ -1,0 +1,176 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const loader=require('node:fs').readFileSync(__dirname+'/../phone.js','utf8');
+const source=require('node:fs').readFileSync(__dirname+'/../portal.js','utf8');
+
+async function simulate(device,geo,gps=true,day=null){
+ const feedback={},noop=()=>{},root={setAttribute:noop,removeAttribute:noop,querySelector:selector=>selector==="#oa-punch-feedback"?feedback:null};
+ const context={document:{getElementById:()=>root,addEventListener:noop},window:{addEventListener:noop},
+  navigator:{geolocation:geo},oaPortal:{url:'/',language:'en',portal:'/dawami/'},URLSearchParams,setInterval:noop,setTimeout,clearTimeout,
+  alert:msg=>{context.message=msg;},confirm:msg=>{context.message=msg;return false;},
+  fetch:async(path,options)=>{
+   let result;
+   if(path.startsWith('/state'))result={person:{name:'test'},now:1800000000,caps:['self'],eligible:true,device,otherApproved:true,
+    day:day||{slots:[{start:1799999999,finish:1800003600}],missing:1,actions:[{key:'0-in',gps}]}};
+   else if(path==='/begin')result={token:'fixture',gps,accuracy:35};
+   else if(path==='/verify'){
+    context.sent=JSON.parse(options.body);
+    result={ref:123,outcome:context.sent.locationError||(gps?'inside':'escort')};
+   }else throw Error(path);
+   return {ok:true,json:async()=>result};
+  }};
+ Object.assign(context.window,{Promise,fetch:context.fetch,URLSearchParams,FormData,Element:class{closest(){}},location:{search:''}});
+ Object.assign(context.document,{createElement:()=>({showModal:noop}),head:{appendChild:noop}});
+ context.XMLHttpRequest=class{
+   open(method,path){this.path=path;}
+   setRequestHeader(){}
+   async send(body){
+     const response=await context.fetch(this.path,{body});
+     this.status=200;this.responseText=JSON.stringify(await response.json());this.onload();
+   }
+ };
+ Object.assign(context.window,{JSON,XMLHttpRequest:context.XMLHttpRequest});
+ vm.runInNewContext('delete Array.prototype.at;\n'+loader+'\n'+source,context);
+ const flush=()=>new Promise(r=>setImmediate(r));
+ await flush();
+ if(device==='approved'&&!day){
+  assert.match(root.innerHTML,/data-op="punch"/);
+  root.onclick({target:{closest:()=>({dataset:{op:'punch',value:''}})}});
+  await flush();
+ }
+ return {...context,html:root.innerHTML,message:feedback.innerHTML};
+}
+test('missing cookie warns about existing approval',async()=>{
+ const result=await simulate('unknown');
+ assert.match(result.html,/already has an approved browser/);
+ assert.doesNotMatch(result.html,/data-op="punch"/);
+});
+test('wait for sufficient accuracy and stop watching',async()=>{
+ let cleared;
+ const result=await simulate('approved',{
+  watchPosition(ok){queueMicrotask(()=>{for(const accuracy of [120,12])ok({coords:{latitude:0,longitude:0,accuracy},timestamp:Date.now()});});return 41;},
+  clearWatch(id){cleared=id;}
+ });
+ assert.equal(cleared,41);
+ assert.equal(result.sent.reading.accuracy,12);
+});
+for(const [code,reason] of [[1,'denied'],[2,'unavailable'],[3,'timeout']]){
+ test(reason+' shows matching attempt number',async()=>{
+  const result=await simulate('approved',{getCurrentPosition(ok,fail){fail({code});}});
+  assert.deepEqual(result.sent,{token:'fixture',locationError:reason});
+  assert.match(result.message,/Attempt #123/);
+  assert.match(result.message,/failedCorrection/);
+ });
+}
+test('escort skips location',async()=>{
+ const result=await simulate('approved',undefined,false);
+ assert.deepEqual(result.sent,{token:'fixture'});
+});
+const now=1800000000;
+const viewDay=(slots,events={})=>simulate('approved',null,true,{slots,events,actions:[],missing:1});
+test('split shifts preserve recorded times, exclude a break and separate scheduled hours',async()=>{
+ const {html}=await viewDay([{in:now-7200,out:now-3600,finish:now-3600},{in:now-900,finish:now+900}],
+  {'0-exit':now-6900,'0-return':now-6300});
+ assert.equal((html.match(/class="oa-punches"/g)||[]).length,2);
+ assert.match(html,/0:50:00/);
+ assert.match(html,/data-work-start="1799999100">0:15:00/);
+ assert.ok(html.indexOf('oa-punches')<html.indexOf('Scheduled hours'));
+});
+test('open break freezes duration until return',async()=>{
+ const {html}=await viewDay([{in:now-3600,finish:now+900}],{'0-exit':now-600});
+ assert.match(html,/On break/);
+ assert.match(html,/0:50:00/);
+ assert.doesNotMatch(html,/data-work-start/);
+});
+test('missing clock-in never invents hours or a completed shift',async()=>{
+ const {html}=await viewDay([{out:now-60,finish:now-60}]);
+ assert.match(html,/Incomplete punches/);
+ assert.doesNotMatch(html,/oa-duration|data-work-start/);
+});
+
+function basicBrowser(responses){
+ const requests=[],root={setAttribute(){},removeAttribute(){}};
+ class XHR{
+  open(method,url){this.method=method;this.url=url;}
+  setRequestHeader(){}
+  send(body){
+   requests.push({method:this.method,url:this.url,body});
+   const response=responses.shift();
+   if(response==='offline')return this.onerror();
+   this.status=response[0];
+   this.responseText=typeof response[1]==='string'?response[1]:JSON.stringify(response[1]);
+   this.onload();
+  }
+ }
+ const context={window:{JSON,XMLHttpRequest:XHR,addEventListener(){},setInterval(){},location:{search:''}},
+  document:{getElementById:()=>root},XMLHttpRequest:XHR,navigator:{},setTimeout:fn=>fn(),
+  oaPortal:{url:'/api/',language:'en',portal:'/',logout:'/exit',renew:'/wp-ajax?refresh',nonce:'stale'}};
+ vm.runInNewContext(loader,context);
+ return {root,requests,phone:context.window.oaPhone};
+}
+const legacyState={person:{name:'test'},device:'approved',eligible:true,day:{d:'2026-12-30',
+ actions:[{key:'0-in',gps:true}],slots:[{times:{start:'07:30',finish:'14:30'}}]}};
+test('no Promise or fetch selects basic mode and requests reduced data',()=>{
+ const {root,requests}=basicBrowser([[200,legacyState]]);
+ assert.match(requests[0].url,/state\?lite=1/);
+ assert.match(root.innerHTML,/Basic mode/);
+ assert.match(root.innerHTML,/07:30/);
+ assert.match(root.innerHTML,/Clock in/);
+});
+test('read retries once after WordPress nonce renewal',()=>{
+ const {root,requests}=basicBrowser([[403,{code:'rest_cookie_invalid_nonce'}],[200,'abcdefghij'],[200,legacyState]]);
+ assert.equal(requests.length,3);
+ assert.match(requests[1].url,/wp-ajax/);
+ assert.match(root.innerHTML,/Clock in/);
+});
+test('only repeat verification with the identical token, never replay enrollment or begin',()=>{
+ for(const op of ['verify','begin','enroll']){
+  const {phone,requests}=basicBrowser([[200,legacyState],'offline',[200,{outcome:'inside'}]]);
+  let completed=false;
+  phone.request(op,{token:'fixture'},(err,value)=>{
+   completed=true;
+   if(op==='verify')assert.equal(value.outcome,'inside');else assert.ok(err);
+  });
+  assert.ok(completed);
+  assert.equal(requests.length,op==='verify'?3:2);
+  if(op==='verify')assert.equal(requests[1].body,requests[2].body);
+ }
+});
+
+test('guidance uses the actual accuracy, configured limit and time remaining',()=>{
+ const {phone}=basicBrowser([[200,legacyState]]);
+ assert.match(phone.help('inaccurate',84.6,35),/85 m, limit 35 m/);
+ assert.match(phone.early({}, {finish:now+8100},now),/2:15/);
+ assert.match(phone.approvalTip({approvalIssue:'codeMismatch'}),/did not match/);
+});
+test('a stale repeated punch is returned as already recorded',()=>{
+ const {phone}=basicBrowser([[200,legacyState],[409,{message:'Already clocked in at 07:23',data:{recorded:true}}]]);
+ phone.request('begin',{key:'0-in'},err=>{
+   assert.equal(err.recorded,true);
+   assert.match(err.message,/07:23/);
+ });
+});
+test('offline queue excludes secrets and is discarded on account switch',()=>{
+ const person={name:'test',uid:3},next={name:'other',uid:4};
+ const {phone,requests}=basicBrowser([[200,{...legacyState,person}],[200,{}],[200,{}],'offline','offline',
+   [200,{...legacyState,person:next}],[200,{}]]);
+ phone.request('begin',{key:'0-in'},()=>{});
+ phone.request('verify',{token:'secret',reading:{lat:1,lng:2}},()=>{});
+ phone.request('state?lite=1',null,()=>{});
+ const diagnostics=requests.filter(r=>r.url==='/api/diagnostic').map(r=>JSON.parse(r.body));
+ assert.deepEqual(diagnostics.map(d=>d.owner),[3,4]);
+ assert.doesNotMatch(JSON.stringify(diagnostics),/secret|lat|lng|network/);
+});
+test('interruption synchronizes as a report without replaying the punch',()=>{
+ const state={...legacyState,person:{name:'test',uid:3}};
+ const {phone,requests}=basicBrowser([[200,state],[200,{}],[200,{}],'offline','offline',[200,state],[200,{}]]);
+ phone.request('begin',{key:'0-in'},()=>{});
+ phone.request('verify',{token:'secret',reading:{lat:1,lng:2}},()=>{});
+ phone.request('state?lite=1',null,()=>{});
+ const last=requests[requests.length-1];
+ assert.equal(last.url,'/api/diagnostic');
+ assert.equal(JSON.parse(last.body).reason,'network');
+ assert.doesNotMatch(last.body,/secret|lat|lng/);
+ assert.equal(requests.filter(r=>r.url==='/api/begin').length,1);
+});

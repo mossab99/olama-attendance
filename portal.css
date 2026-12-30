@@ -205,3 +205,69 @@
 }
 
 #oa[dir="ltr"] aside button,#oa[dir="ltr"] .metrics strong { text-align:start }
+#oa dialog.legacy-dialog{display:block;position:fixed;inset:auto 0 0;bottom:0;left:0;right:0;z-index:10000;background:white;max-height:90vh;overflow:auto;box-shadow:0 0 0 100vmax #0c224b88}
+
+/* Employee attendance receipts */
+#oa .oa-punches{padding:13px;border-radius:17px;box-shadow:0 4px 14px #172f620a}
+#oa .oa-punches .line>b{font-size:17px}
+#oa .oa-phase{padding:3px 10px;border-radius:20px;background:#edf1f8;color:#435371;font-size:13px;font-weight:bold}
+#oa .oa-phase.active{background:#dff7ee;color:#006147}
+#oa .oa-phase.attention{background:#fff0d9;color:#854006}
+#oa .oa-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:11px}
+#oa .oa-stamp{padding:10px 2px;text-align:center;border-radius:12px;background:#f4f6fb;color:#53637d;border:1px dashed #c9d4e6;font-weight:bold}
+#oa .oa-stamp.recorded{background:#eafaf4;color:#006049;border:1px solid #bdebdc}
+#oa .oa-stamp.out.recorded{background:#edf4ff;color:#103faf;border-color:#cdddff}
+#oa .oa-stamp bdi{display:block;font:bold 24px/1.45 Arial,sans-serif;font-size:clamp(18px,6.3vw,28px);font-variant-numeric:tabular-nums;white-space:nowrap}
+#oa .oa-stamp small{font-weight:normal;font-size:13px}
+#oa .oa-duration,#oa .oa-break{margin-top:10px;font-size:14px;color:#455575}
+#oa .oa-duration svg{width:18px;height:18px}
+#oa .oa-duration bdi{font:bold 20px Arial;color:var(--ink);font-variant-numeric:tabular-nums}
+#oa .oa-confirm,#oa .oa-failed{display:flex;align-items:center;gap:10px;margin:10px 0;padding:12px;border-radius:13px;font-size:16px;font-weight:bold;background:#e2f9ef;color:#00563c}
+#oa .oa-failed{background:#fff0ef;color:#9d231e;border:1px solid #efbdb8}
+#oa #oa-punch-feedback button{display:block;margin:8px 0 0;font-size:14px}
+#oa .oa-confirm>span,#oa .oa-failed>span{flex:none;background:#00845e;color:white;width:32px;line-height:32px;text-align:center;border-radius:50%;font-size:21px}
+#oa .oa-failed>span{background:#b52a26}
+@media(prefers-reduced-motion:no-preference){#oa .oa-confirm>span{animation:oa-recorded .4s ease-out}}
+@keyframes oa-recorded{0%{transform:scale(.4)}65%{transform:scale(1.18)}100%{transform:scale(1)}}
+
+/* Shared checks and the lightweight attendance screen. Keep non-grid fallbacks. */
+#oa .oa-tools{display:flex;justify-content:space-between;align-items:center;font-size:14px}
+#oa .oa-switch,#oa.oa-basic a{display:inline-block;color:#1746ad;text-decoration:underline;padding:10px 4px}
+#oa #oa-check{position:fixed;top:0;left:0;bottom:0;right:0;z-index:100001;background:#0a214c99;background:rgba(10,33,76,.6);overflow:auto;padding:20px 10px;text-align:start}
+#oa .oa-sheet{background:white;color:#101c3e;border-radius:19px;max-width:460px;padding:18px;margin:2vh auto;font-size:15px;box-shadow:0 12px 40px rgba(0,24,80,.18)}
+#oa .oa-sheet h2{margin:0 0 10px;color:#103886;font-size:21px}
+#oa .oa-checks>div{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #dee5f2;padding:12px 0}
+#oa .oa-checks b{width:42%}
+#oa .oa-checks span{width:56%;text-align:end;color:#4f607c}
+#oa .oa-checks .good{color:#046345;font-weight:bold}
+#oa .oa-checks .bad{color:#a72d16;font-weight:bold}
+#oa .oa-sheet p{color:#475575;font-size:14px;margin:12px 0}
+#oa .oa-sheet button,#oa.oa-basic button{font: bold 15px/1.5 Tahoma,Arial,sans-serif;background:white;color:#0c3eae;border:1px solid #bacce8}
+#oa .oa-sheet [data-phone=submit],#oa.oa-basic section button{display:block;background:#073ecb;color:white;width:100%;margin:9px 0}
+#oa .oa-sheet button:disabled{background:#f1f4fa;border-color:#e2e7f1;color:#62718c}
+#oa.oa-basic{font:16px/1.6 Tahoma,Arial,sans-serif;color:#101c3e}
+#oa.oa-basic .oa-code{font:bold 32px Arial;letter-spacing:4px;text-align:center;margin:12px 0}
+#oa.oa-basic .oa-pair{display:flex;justify-content:space-between}
+#oa.oa-basic .oa-stamp{width:49%}
+#oa.oa-basic .oa-stamp bdi{font-size:24px}
+#oa.oa-basic a{display:block;margin:6px 0}
+
+/* Technical issues and the per-employee timeline */
+#oa .oa-issue-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:15px 0 8px}
+#oa .oa-issue-metrics button{margin:0;padding:12px;font-size:14px;color:#3a4965}
+#oa .oa-issue-metrics b{display:block;font: bold 25px Arial;color:#aa4719}
+#oa .oa-issue-metrics button:last-child b{color:#007356}
+#oa .oa-issue-metrics button.selected{box-shadow:inset 0 0 0 2px #073ecb}
+#oa .oa-log-note{font-size:14px;color:#485570;margin-bottom:14px}
+#oa details.oa-case{margin:10px;box-shadow:none;padding:13px;background:white}
+#oa .oa-case summary .oa-phase{display:inline-block;margin-inline-start:10px}
+#oa .oa-case ol{list-style:none;padding:0;margin:0}
+#oa .oa-entry{display:flex;align-items:baseline;gap:12px;padding:10px 0 4px;font-size:14px}
+#oa .oa-entry bdi{color:#4a5b79;font-variant-numeric:tabular-nums}
+#oa .oa-entry small{display:block;font-weight:normal;font-size:13px;color:#465979}
+#oa li.oa-entry{border-top:1px solid #e3ebf5;padding:10px 0}
+#oa .oa-warning b{color:#a03a18}
+#oa .oa-first{padding:10px 14px;border-radius:10px;background:#eaf2ff;color:#123979;margin:10px 0}
+#oa .oa-first bdi{font-weight:bold}
+#oa .oa-case p{color:#3a4965}
+#oa .oa-review{display:block;color:#914215;font-weight:bold;margin-top:4px}

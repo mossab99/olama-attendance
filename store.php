@@ -2,7 +2,7 @@
 namespace Olama\Attendance;
 use Olama_Employees_Employee_Directory as Directory;
 defined('ABSPATH') || exit;
-class Fault extends \RuntimeException {}
+class Fault extends \RuntimeException {public ?array $diagnostic=null; public bool $recorded=false;}
 function check($ok,$msg='بيانات غير صالحة',$code=400){
     if(!$ok) throw new Fault($msg,$code);
 }

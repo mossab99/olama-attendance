@@ -2,6 +2,7 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 require_once __DIR__.'/reports.php';
+require_once __DIR__.'/diagnostics.php';
 
 function browsers($e){
     $list=[];
@@ -13,28 +14,39 @@ function browsers($e){
     }
     return $list;
 }
-function device($e){
+function device($e,$list=null){
     $token=$_COOKIE['__Host-oa']??'';
     if(is_string($token)&&$token!==''){
-        foreach(browsers($e) as $b)
+        foreach($list??browsers($e) as $b)
             if(hash_equals($b['digest'],hash('sha256',$token))&&$b['uid']===get_current_user_id())return $b;
     }
     return ['status'=>'unknown'];
 }
-function enroll($c,$e){
+function enroll($c,$e,$p=[]){
     check(is_ssl(),'يتطلب الاعتماد اتصال HTTPS',403);
-    check(!in_array(device($e)['status'],['approved','pending','suspended']),'المتصفح مسجل بالفعل',409);
+    if(in_array(device($e)['status'],['approved','pending','suspended'],true))
+        check(false,'يوجد طلب سابق لهذا المتصفح. حدّث الصفحة للتحقق من حالة الاعتماد.',409);
     $digest=hash('sha256',(string)($_COOKIE['__Host-oa']??''));
     foreach(rows('browser') as $b)if(($b['digest']??null)===$digest&&$b['employee']!==$e)
-        allow(false);
+        rejectIssue($e,'browserInUse','هذا المتصفح مرتبط بحساب آخر. استخدم متصفحك الشخصي أو راجع المسؤول.',403,phoneInfo($p));
     $recent=array_filter(browsers($e),fn($b)=>$b['stamp']>time()-3600);
-    check(count($recent)<3,'حاول لاحقاً',429);
+    if(count($recent)>=3)rejectIssue($e,'enrollLimit','بلغت حد طلبات الاعتماد. استخدم المتصفح الأصلي أو انتظر ساعة قبل إعادة الطلب.',429,phoneInfo($p));
     $token=bin2hex(random_bytes(32));
     $expires=time()+86400*($c['validity']??365);
     $code=(string)random_int(100000,999999);
-    put('browser',$e,today(),compact('expires','code')+['uid'=>get_current_user_id(),'digest'=>hash('sha256',$token),'status'=>'pending']);
+    put('browser',$e,today(),compact('expires','code')+phoneInfo($p)+['uid'=>get_current_user_id(),'digest'=>hash('sha256',$token),'status'=>'pending']);
     check(setcookie('__Host-oa',$token,['expires'=>$expires,'secure'=>true,'path'=>'/','httponly'=>true,'samesite'=>'Lax']));
     return compact('code');
+}
+function approvalCode($value){
+    check(is_string($value)||is_int($value),'أدخل رمز الهاتف المكوّن من ستة أرقام');
+    $digits=strtr((string)$value,[
+        '٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9',
+        '۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9',
+    ]);
+    $digits=preg_replace('/[\s\x{200E}\x{200F}\x{061C}]+/u','',$digits);
+    check(preg_match('/^[0-9]{6}$/D',$digits??''),'أدخل رمز الهاتف المكوّن من ستة أرقام');
+    return $digits;
 }
 function browserDecision($e,$p){
     allow(can('manage_browsers'));
@@ -44,7 +56,11 @@ function browserDecision($e,$p){
     $states=['pending'=>['approved','rejected'],'approved'=>['suspended','revoked'],'suspended'=>['revoked']];
     check(in_array($status,$states[$b['status']]??[],true),'حالة غير متاحة',409);
     if($status==='approved'){
-        check($b['uid']===roster()[$e]['uid']&&hash_equals($b['code'],(string)$p['code']),'تحقق من رمز الهاتف');
+        $context=compact('ref')+phoneInfo($b);
+        if($b['uid']!==roster()[$e]['uid'])rejectIssue($e,'accountChanged','تغيّر حساب الموظف. اطلب اعتماداً جديداً من الحساب الحالي',409,$context);
+        try{$code=approvalCode($p['code']??null);}
+        catch(Fault $err){rejectIssue($e,'codeFormat',$err->getMessage(),400,$context);}
+        if(!hash_equals($b['code'],$code))rejectIssue($e,'codeMismatch','رمز المطابقة غير صحيح. طابق رقم الطلب مع الهاتف ثم أدخل الأرقام الستة مجدداً.',400,$context);
         foreach($all as $id=>$old)if(in_array($old['status'],['approved','suspended']))
             put('browser',$e,today(),['ref'=>$id,'status'=>'revoked','reason'=>$reason]);
     }
@@ -52,17 +68,19 @@ function browserDecision($e,$p){
 }
 function punch($op,$c,$e,$p){
     allow(is_ssl()&&($c['mode']==='active'||($c['mode']==='pilot'&&in_array($e,$c['pilot'],true))));
-    $b=device($e);allow($b['status']==='approved');
+    $b=device($e);
+    $info=phoneInfo($p);
+    if($b['status']!=='approved')rejectIssue($e,'unrecognized','لم يتم التسجيل. افتح دوامي في المتصفح المعتمد أو راجع المسؤول للتحقق من حالة الطلب.',403,$info);
     $browser=$b['ref'];$now=time();$d=today();
     $attempts=rows('attempt',$e,date('Y-m-d',strtotime("$d -1 day")),$d);
     if($op==='verify'){
         $a=last(array_filter($attempts,fn($a)=>$a['token']===($p['token']??'')));
         allow($a&&$a['actor']==get_current_user_id()&&$a['browser']===$browser);
         $ref=$a['id'];$d=$a['day'];
-        foreach(rows('result',$e,$d,$d) as $r)if($r['ref']===$ref)return ['outcome'=>$r['outcome']];
-        check($now-$a['stamp']<=60,'انتهت المحاولة',409);
+        foreach(rows('result',$e,$d,$d) as $r)if($r['ref']===$ref)return ['outcome'=>$r['outcome'],'ref'=>$ref];
+        if($now-$a['stamp']>60)rejectIssue($e,'expiredAttempt','انتهت مهلة التحقق. حدّث السجل وتأكد من اتصالك ثم أعد المحاولة.',409,['key'=>$a['key'],'attempt'=>(int)$a['id']]+phoneInfo($a),$d);
     }else{
-        check(count(array_filter($attempts,fn($a)=>$now-$a['stamp']<60))<6,'حاول لاحقاً',429);
+        if(count(array_filter($attempts,fn($a)=>$now-$a['stamp']<60))>=6)rejectIssue($e,'throttled','تكررت محاولة التسجيل. راجع سجل اليوم وانتظر دقيقة قبل المحاولة مجدداً.',429,['key'=>movementKey($p['key']??'')]+$info);
         $d=dateOK($p['day']);
         check(in_array($d,[today(),date('Y-m-d',strtotime(today().' -1 day'))]));
     }
@@ -75,26 +93,37 @@ function punch($op,$c,$e,$p){
         $arrival=array_column($day['actions'],null,'key')[$requested]??null;
         if($arrival&&$arrival['gps'])$action=$arrival;
     }
-    check($action&&$action['key']===$requested,'تغيّر الإجراء أو انتهت نافذته',409);
+    if(movementKey($requested)!==''&&isset($day['events'][$requested])){
+        $title=['in'=>'حضورك','out'=>'انصرافك','exit'=>'مغادرتك','return'=>'عودتك'][explode('-',$requested)[1]];
+        $clock=wp_date('H:i',$day['events'][$requested],new \DateTimeZone('Asia/Amman'));
+        $duplicate=new Fault("تم تسجيل $title مسبقاً الساعة $clock. لا حاجة لإعادة التسجيل.",409);
+        $duplicate->recorded=true;throw $duplicate;
+    }
+    if(!$action||$action['key']!==$requested)rejectIssue($e,'window','هذه الحركة غير متاحة الآن. راجع وقت الدوام وحركات اليوم ثم حدّث السجل أو اطلب تصحيحاً.',409,['key'=>movementKey($requested),'attempt'=>(int)($a['id']??0)]+$info,$d);
     $key=$action['key'];$gps=$action['gps'];
     $version=hash('sha256',serialize([$c['_version'],$day['slots'],$day['events'],$action]));
     if($op==='begin'){
+        $accuracy=$gps?workPolicy($c,$d)['sites'][$action['site']]['accuracy']:null;
         $previous=last($attempts);
         if($previous&&$previous['browser']===$browser&&$previous['version']===$version&&$previous['day']===$d&&$now-$previous['stamp']<60){
             $done=array_filter(rows('result',$e,$d,$d),fn($r)=>$r['ref']===$previous['id']);
-            if(!$done)return ['token'=>$previous['token'],'gps'=>$gps];
+            if(!$done)return ['token'=>$previous['token'],'gps'=>$gps,'accuracy'=>$accuracy];
         }
         $token=bin2hex(random_bytes(24));
-        put('attempt',$e,$d,compact('token','browser','version','key','gps'));
-        return compact('token','gps');
+        $interface=($p['interface']??'')==='lite'?'lite':'full';
+        put('attempt',$e,$d,compact('token','browser','version','key','gps','interface')+$info);
+        return compact('token','gps','accuracy');
     }
-    check($version===$a['version'],'تغيّر التكليف، حدّث الصفحة',409);
+    if($version!==$a['version'])rejectIssue($e,'changed','تغيّر جدول الدوام أثناء المحاولة. حدّث السجل وتحقق من الحركة المتاحة.',409,['attempt'=>(int)$a['id']]+compact('key')+$info,$d);
     $outcome=$gps?geo(workPolicy($c,$d)['sites'][$action['site']],$p['reading']??[],$now):'escort';
+    // Browser-reported errors only refine failed readings, never authorize a punch.
+    if($outcome==='invalid'&&empty($p['reading'])&&in_array($p['locationError']??null,['denied','unavailable','timeout','unsupported'],true))
+        $outcome=$p['locationError'];
     if(in_array($outcome,['inside','escort'],true)){
         check(!isset($day['events'][$key]),'مسجل مسبقاً',409);
         put('event',$e,$d,compact('ref','key','outcome','browser','version')+['effective'=>(int)$a['stamp'],'assignment'=>$day['slots'],'site'=>$action['site']]);
     }
-    put('result',$e,$d,compact('ref','outcome'));
+    put('result',$e,$d,compact('ref','outcome')+['interface'=>$a['interface']??null]);
     return compact('outcome','ref');
 }
 function submit($c,$e,$d,$p){
@@ -208,7 +237,7 @@ function notices($e,$d){
             'result'=>in_array($r['outcome'],['inside','escort'])?'':'تعذر التسجيل · يمكنك تقديم طلب تصحيح',
             default=>''
         };
-        if($text)$out[]=['day'=>$r['day'],'text'=>$text,'status'=>$r['status']??''];
+        if($text)$out[]=['day'=>$r['day'],'text'=>$text,'status'=>$r['status']??$r['outcome']??''];
     }
     return array_reverse($out);
 }
@@ -230,6 +259,17 @@ function dispatch($op,$p){
     $self=actor();
     $me=(string)($self->employee_id??'');
     $d=dateOK($p['day']??today());
+    if($op==='readiness'){
+        allow($self&&can('self'));
+        // A short-lived probe exercises the same cookie policy without touching approval.
+        $confirm=isset($p['confirm']);
+        $cookie=is_ssl()&&($_COOKIE['__Host-oa-check']??'')==='1';
+        if(is_ssl())setcookie('__Host-oa-check',$confirm?'':'1',[
+            'expires'=>time()+($confirm?-60:60),'secure'=>true,'path'=>'/','httponly'=>true,'samesite'=>'Lax'
+        ]);
+        return ['now'=>time(),'secure'=>is_ssl(),'cookie'=>$confirm&&$cookie,
+            'accuracy'=>workPolicy($c,today())['sites']['school']['accuracy']??null];
+    }
     if($op==='ledger'){
         $target=$p['employee']??$me;
         allow(is_string($target)&&$target!==''&&($target===$me?can('self'):(can('leave')&&scope($c,$target)&&isset(roster()[$target]))));
@@ -268,15 +308,40 @@ function dispatch($op,$p){
         check($caps,'يلزم ربط حسابك بموظف نشط ومنح صلاحية دوامي. راجع مسؤول الحسابات.',403);
         $base=compact('caps')+['today'=>today(),'now'=>time(),'mode'=>$c['mode']];
         if(!$self||!can('self'))return $base;
-        $b=device($me);
+        $devices=browsers($me);
+        $b=device($me,$devices);
         $previous=date('Y-m-d',strtotime("$d -1 day"));
         $y=day($c,$me,$previous,$base['now']);
         $current=day($c,$me,$d,$base['now']);
         if($d===today()&&$y['actions'])$current=$y;
+        $state=$base+['person'=>['uid'=>$uid,'eid'=>$me,'name'=>$self->display_name],'device'=>$b['status'],'code'=>$b['status']==='pending'?$b['code']:null,
+            'browserRef'=>$b['status']==='pending'?$b['ref']:null,
+            'otherApproved'=>$b['status']!=='approved'&&(bool)array_filter($devices,fn($item)=>$item['uid']===$uid&&$item['status']==='approved'),
+            'eligible'=>$c['mode']==='active'||($c['mode']==='pilot'&&in_array($me,$c['pilot'],true)),
+        ];
+        if($b['status']==='pending'){
+            $mismatches=array_filter(rows('diagnostic',$me,today(),today()),fn($r)=>
+                (int)($r['ref']??0)===(int)$b['ref']&&in_array($r['reason'],['codeMismatch','codeFormat','accountChanged'],true));
+            $state['approvalIssue']=last($mismatches)['reason']??null;
+        }
+        if(!empty($p['lite'])){
+            // Old devices may have no Intl support or outdated Jordan time zone rules.
+            $slots=[];$zone=new \DateTimeZone('Asia/Amman');
+            foreach($current['slots'] as $slot){
+                $times=[];
+                $slot['start']=$slot['authorizedStart']??$slot['start'];
+                $slot['finish']=$slot['authorizedFinish']??$slot['finish'];
+                foreach(['in','out','start','finish'] as $key){
+                    $stamp=$slot[$key]??null;
+                    $times[$key]=$stamp?(new \DateTimeImmutable('@'.$stamp))->setTimezone($zone)->format('H:i'):null;
+                }
+                $slots[]=array_intersect_key($slot,array_flip(['in','out','finish']))+compact('times');
+            }
+            return $state+['day'=>array_intersect_key($current,array_flip(['d','actions','conflict','leave']))+compact('slots')];
+        }
         $history=[];
         if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);
-        return $base+['person'=>['uid'=>$uid,'eid'=>$me,'name'=>$self->display_name],'device'=>$b['status'],'code'=>$b['status']==='pending'?$b['code']:null,
-            'eligible'=>$c['mode']==='active'||($c['mode']==='pilot'&&in_array($me,$c['pilot'],true)),
+        return $state+[
             'requests'=>array_values(requests($me,substr($d,0,7).'-01',date('Y-m-t',strtotime($d)))),
             'notices'=>notices($me,$d),'balance'=>balance($c,$me,substr($d,0,4)),'history'=>$history,'day'=>$current];
     }
@@ -288,7 +353,8 @@ function dispatch($op,$p){
         case 'milestone':return milestone($c,$e,$d,$p);
         case 'adjust':return adjustLeave($c,$e,$d,$p);
         case 'evidence':return evidence($e,$p);
-        case 'enroll':return enroll($c,$e);
+        case 'diagnostic':return clientDiagnostic($e,$p);
+        case 'enroll':return enroll($c,$e,$p);
         case 'browser':return browserDecision($e,$p);
         case 'begin':case 'verify':return punch($op,$c,$e,$p);
         case 'request':

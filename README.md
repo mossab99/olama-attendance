@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.3
+# Olama Attendance 0.3.4
 
 The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
@@ -58,3 +58,21 @@ Additional GET routes include ledger (employee and day) and rounds (day). Additi
 Test the school gates, classrooms, courtyard and outside boundary using Android Chrome and iPhone Safari, mobile data, weak GPS, permission denial, offline recovery, replacement, account switching and supervised corrections. Test dashboard navigation and role enforcement with real integration versions before rollout. Verify exports and backups. Confirm legal policy, HR rules, access, retention and deletion arrangements before collecting staff data. Coordinates are evaluated transiently. Browser digests, reasons, attempts and decisions remain in the table until administratively purged. Only supporting images have automatic retention.
 
 Current limits include calendar-year accounting, one permission per day, one or two decision levels, and one work period for an escort assignment. Alerts use the plugin inbox and monitor. External messaging, automatic payroll, dedicated PWA integration and a full audit viewer are outside this build. Writes serialize on one database lock. Benchmark a full academic year and realistic morning traffic before expansion.
+
+## Phone compatibility
+
+The ES5 entry point phone.js detects browser capabilities before loading portal.js. Basic mode is also available at /dawami/?oa_mode=lite. It supports browser registration, scheduled and actual times, school and escort punches, and correction requests linked to failed verification. Use the full interface for management, history and other requests. Both modes require authenticated HTTPS and the same approval cookie. GET state?lite=1 returns server-formatted Amman times without the monthly records.
+
+GET readiness?probe=1 sets a temporary HttpOnly cookie for up to one minute. GET readiness?confirm=1 checks it and clears it. A successful round trip does not guarantee future cookie retention. Testing location is optional, runs locally and does not verify campus presence. Verification results include the client-reported interface in the audit view. That field has no authorization effect.
+
+Run node --test tests/phone.test.js. Check phone.js with an ES5 parser before release. Test basic and full registration in the same browser, blocked cookies, location denial, interrupted verification and reloading after approval. Only reads and same-token verification retry automatically on transient network failure.
+
+## Technical issues and review
+
+The monitor requires its existing permissions, employee scope and audit capability for issue details. The log is derived from browser, diagnostic, attempt and result records. It excludes raw user agents, location coordinates, cookies, approval codes, nonces and attempt tokens. Device family and interface are client-reported, not proof of identity. A failed approval is rolled back before a separate best-effort diagnostic write. Client reports require the authenticated employee account. Repeated identical reports may be collapsed, and separate diagnostics are capped at 100 per employee per day. Diagnostic records follow the attendance event retention policy.
+
+The earliest accepted server attempt is grouped by employee, attendance day, shift and movement. It remains review evidence only. The timeline distinguishes the attempt start from the time verification finished. A later successful result resolves failures for the same movement. Code failures resolve on approval of the matching request. An attempt without a result is marked unfinished only after 60 seconds. Missing results do not establish why the attempt stopped.
+
+The tab can retain up to six recent connection reports per account in session storage for retry on reconnect or a later state read. Queued reports contain only day, movement key and client timestamp. They cannot create a punch. Events before the app loads or after the session is lost may be unavailable.
+
+Local regression commands include php tests/diagnostics.php, php tests/diagnostic-route.php and node --test tests/phone.test.js.

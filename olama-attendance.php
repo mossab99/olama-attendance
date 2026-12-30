@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.3.3
+ * Version: 0.3.4
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -56,7 +56,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.3',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.4',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
@@ -89,8 +89,11 @@ function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
     wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], (string)filemtime(__DIR__.'/portal.css'));
     if (function_exists('olama_erp_enqueue_language')) olama_erp_enqueue_language('attendance');
-    wp_enqueue_script('oa',plugins_url('portal.js',__FILE__),function_exists('olama_erp_enqueue_language') ? ['olama-erp-language'] : [], (string)filemtime(__DIR__.'/portal.js'),true);
-    wp_localize_script('oa','oaPortal',['language'=>function_exists('olama_erp_language') ? olama_erp_language() : 'ar','url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
+    wp_enqueue_script('oa',plugins_url('phone.js',__FILE__),function_exists('olama_erp_enqueue_language') ? ['olama-erp-language'] : [], (string)filemtime(__DIR__.'/phone.js'),true);
+    wp_localize_script('oa','oaPortal',[
+        'full'=>add_query_arg('ver',filemtime(__DIR__.'/portal.js'),plugins_url('portal.js',__FILE__)),
+        'renew'=>admin_url('admin-ajax.php?action=rest-nonce'),
+        'language'=>function_exists('olama_erp_language') ? olama_erp_language() : 'ar','url'=>rest_url('olama-attendance/v1/'),'nonce'=>wp_create_nonce('wp_rest'),'logout'=>wp_logout_url(home_url('/dawami/')),'portal'=>home_url('/dawami/'),'admin'=>is_admin()]);
     $ar = !function_exists('olama_erp_rtl') || olama_erp_rtl();
     echo $ar ? '<main id="oa" lang="ar" dir="rtl" aria-live="polite">جارٍ تحميل الدوام…</main>'
              : '<main id="oa" lang="en" dir="ltr" aria-live="polite">Loading attendance…</main>';
@@ -116,8 +119,8 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','trips','trip','period','export','evidence','adjust','milestone'] as $op){
-        $read=in_array($op,['state','monitor','settings','trips','ledger','rounds'],true);
+    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','trips','trip','period','export','evidence','adjust','milestone'] as $op){
+        $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',
           'permission_callback'=>fn($r)=>is_user_logged_in() && wp_verify_nonce($r->get_header('X-WP-Nonce'),'wp_rest'),
@@ -137,9 +140,9 @@ add_action('rest_api_init',function(){
                   if($op==='publish')syncDigest();
                   return rest_ensure_response($result);
               }catch(\Throwable $e){
-                  if(!$read)$wpdb->query('ROLLBACK');
+                  if(!$read&&$wpdb->query('ROLLBACK')!==false)recordRejected($e);
                   $known=$e instanceof Fault;
-                  return new \WP_Error($known?'oa_'.substr(md5($e->getMessage()),0,8):'oa_error',$known?$e->getMessage():'تعذر تنفيذ العملية',['status'=>$known?$e->getCode():500]);
+                  return new \WP_Error($known?'oa_'.substr(md5($e->getMessage()),0,8):'oa_error',$known?$e->getMessage():'تعذر تنفيذ العملية',['status'=>$known?$e->getCode():500,'recorded'=>$known&&$e->recorded]);
               }finally{
                   $wpdb->suppress_errors($previous);
               }

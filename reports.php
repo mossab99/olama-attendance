@@ -31,7 +31,7 @@ function monitor($c,$d,$p,$export){
     allow($view||$final||can('manage_browsers')||can('transport')||can('review')||can('leave')||can('overtime'));
     if($export)allow(can('export')&&($view||$final));
     $digest=['missing'=>[],'leave'=>[],'late'=>[],'boarding'=>[]];
-    $staff=[];$queue=[];$devices=[];$due=$arrived=$later=0;$audit=[];
+    $staff=[];$queue=[];$devices=[];$due=$arrived=$later=0;$audit=[];$issues=[];
     $cutoff=isset($p['cutoff'])?min(time(),at($d,$p['cutoff'])):time();
     foreach(roster() as $person){
         $e=$person['eid'];
@@ -46,8 +46,10 @@ function monitor($c,$d,$p,$export){
                 if($r['type']==='leave'&&!can('leave'))unset($r['evidence'],$r['reason'],$r['history'],$r['decision'],$r['recommendation']['reason']);
                 $queue[]=$person+$r;
             }
+        if(!$export&&can('audit')&&($historyLog=reviewHistory($e,$d,rows(null,$e,$d,$d))))
+            $issues[]=['name'=>$person['name'],'eid'=>$e]+$historyLog;
         if(!$export&&can('audit'))foreach(rows(null,$e,$d,$d) as $r)
-            $audit[]=$person+array_intersect_key($r,array_flip(['kind','actor','stamp','id','status','outcome','ref']));
+            $audit[]=$person+array_intersect_key($r,array_flip(['kind','actor','stamp','id','status','outcome','ref','interface']));
         if(!$view){
             if($final&&in_array($stage,['approve','close'])){
                 $totals=[];
@@ -77,6 +79,7 @@ function monitor($c,$d,$p,$export){
         $r=$u['row']??$u['totals'];
         return array_intersect_key($u,array_flip(['eid','name','version']))+['totals'=>array_intersect_key($r,array_flip(['worked','deficit','approved']))];
     },$staff),'cutoff'=>$cutoff];
+    usort($issues,fn($a,$b)=>$b['open']<=>$a['open']);
     $board=dispatchBoard($c,$d);
     $accounts=[];
     if(can('leave'))foreach(roster() as $person){
@@ -84,5 +87,5 @@ function monitor($c,$d,$p,$export){
             $accounts[]=$person+['balance'=>balance($c,$person['eid'],substr($d,0,4))];
     }
     $morning=readDigest($c,$d);
-    return compact('board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit');
+    return compact('board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit','issues');
 }
