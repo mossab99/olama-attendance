@@ -23,10 +23,10 @@ window.OlamaEmployee=function({esc,tr,dur,button,dayTypes,time,L,today}){
    if(!rows?.length)return '';
    const count=fn=>rows.filter(fn).length,sum=fn=>rows.reduce((v,x)=>v+Number(fn(x)||0),0);
    const totals=[
-    ['أيام الدوام المقررة',count(x=>x.required>0)],['حضور مسجّل',count(x=>x.slots.some(s=>s.in))],
-    ['أيام الإجازة',sum(x=>x.leave?1:x.partial?0.5:0)],['غياب دون عذر',count(x=>x.absence==='unexcused')],
+    ['أيام قبل بدء الاحتساب',count(x=>x.excluded)],['أيام الدوام المقررة',count(x=>x.required>0)],['حضور مسجّل',count(x=>x.slots.some(s=>s.in))],
+    ['أيام الإجازة',sum(x=>x.excluded||x.closure?0:x.leave?1:x.partial?0.5:0)],['غياب دون عذر',count(x=>x.absence==='unexcused')],
     ['تأخير بعد السماح',dur(sum(x=>x.beyond))],['مدة المغادرات',dur(sum(x=>x.pay?.away))],
-    ['حالات بانتظار قرار',count(x=>x.proposed||x.pending||x.conflict||x.missing&&x.d<today)],
+    ['حالات بانتظار قرار',count(x=>!x.excluded&&(x.proposed||x.pending||x.conflict||x.missing&&x.d<today))],
     ['أيام مخصومة',sum(x=>(x.pay?.absent||0)+(x.pay?.unpaid||0))]
    ];
    return '<h3>'+tr('كشف الدوام الشهري','Monthly statement')+' · '+number(rows[0].d.slice(0,7))+'</h3><div class="oa-totals">'+totals.map(([k,v])=>'<div>'+esc(k)+'<strong>'+number(v)+'</strong></div>').join('')+'</div>'+

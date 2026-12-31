@@ -480,3 +480,12 @@
 
 #oa .oa-progress-line {height:10px;overflow:hidden;position:relative;border-radius:6px;background:#e6eaf2;margin:16px 2px 8px}
 #oa .oa-progress-line span{position:absolute;height:100%}
+
+#oa .oa-credit{margin:14px 0;padding:12px;border:1px solid #cbd8ef;border-radius:10px}
+#oa .oa-credit summary,#oa .day-alert summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:7px;font-weight:bold}
+#oa .oa-credit summary::before,#oa .day-alert summary::before{content:'+'}
+#oa .oa-credit[open]>summary::before,#oa .day-alert details[open] summary::before{content:'−'}
+#oa .oa-credit .case{justify-content:start;cursor:pointer}
+#oa .oa-credit input[type=checkbox],#oa dialog input[type=checkbox]{appearance:auto;min-height:20px;width:20px;flex:none}
+#oa .oa-matrix .wd-credited,#oa .oa-week .wd-credited{background:#d6e8ff;color:#143f8e}
+#oa .oa-matrix .wd-excluded,#oa .oa-week .wd-excluded{background:#f2f3f5;color:#556179}

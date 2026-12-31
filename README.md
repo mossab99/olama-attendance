@@ -1,9 +1,9 @@
-# Olama Attendance 0.6.0
+# Olama Attendance 0.6.1
 
 ## Daily review and rollout
 
-- The first local WordPress initialization after upgrading stores the Amman date once in `oa_review_start`. Check the official start under Registration before allowing absence reviews. Publishing a new configuration preserves this value unless explicitly edited.
-- Today and Inbox group anomalies at 80% missing across at least 10 required employees. Day decisions require view and leave permissions, apply to scoped staff except the operator, and never edit prepared or locked months. A closure skips employees with recorded attendance or approved operational requests. An outage preserves the schedule for correction. A later cancellation restores the underlying rules.
+- The default review start is 2027-01-01. Existing explicitly published dates and drafts take precedence. Check the official start under Registration before allowing absence reviews. Publishing a new configuration preserves this value unless explicitly edited.
+- Today and Inbox group anomalies at 80% missing across at least 10 required employees. Day decisions require view and leave permissions, apply to scoped staff except the operator, and never edit prepared or locked months. A closure skips recorded attendance and approved operational requests. It restores full and partial leave until cancelled. An outage preserves the schedule for correction. A reviewer may credit selected incomplete days without creating events. Credits expire with the outage. A later cancellation restores the underlying rules.
 - Employee statements accept dated objections during open or reopened periods. Resolving an objection does not itself correct attendance. Corrections, leave and absence decisions keep their own review steps.
 - Bulk approval sends a separate transaction for each eligible request. A failed location check is evidence for human review only. No salary records, pay calculation or payslip features are included.
 - Local verification uses PHP CLI scripts under tests, Node test runner, and an isolated WordPress database named oatest for integration.php. Never point the integration suite at a working school database.

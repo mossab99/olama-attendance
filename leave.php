@@ -197,6 +197,10 @@ function ledger($c,$e,$d){
         if($r['type']!=='leave')continue;
         $base=['category'=>$r['category'],'name'=>$account['balance'][$r['category']]['name']??$r['categoryName']??$r['category'],
             'units'=>$r['units']??1,'over'=>$r['over']??0,'ref'=>$r['id'],'day'=>$r['day']];
+        if(exemptCharge($c,$e,$r['day'])){
+            $entries[]=array_replace($base,['units'=>0,'over'=>0,'stamp'=>$r['stamp'],'operation'=>'excluded']);
+            continue;
+        }
         $entries[]=$base+['stamp'=>$r['stamp'],'operation'=>'reserved'];
         foreach($r['history']??[] as $h){
             $operation=match($h['status']){

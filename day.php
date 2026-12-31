@@ -128,7 +128,8 @@ function day($c,$e,$d,?int $now=null){
     $now??=time();
     $state=period($e,$d);
     if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
-    $c=workPolicy($c,$d);
+    $start=$c['reviewStart']??'';
+    $c=['reviewStart'=>$start]+workPolicy($c,$d);
     $slots=schedule($c,$e,$d,$calendar);
     $partial='';$leaveClass='';$coverage=false;$conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
     foreach(assignments($d) as $a){
@@ -161,8 +162,11 @@ function day($c,$e,$d,?int $now=null){
         }
     }
     $permissionStats=[];$segments=null;$stops=[];
-    $absence=$calendar['notice']==='normal'&&$slots&&!$leave&&!$partial&&!$events?dayVerdict($e,$d,'absence')['outcome']??null:null;
-    $pay=$leave||$partial||$permissions||$absence?payEffects($c,$e,$d,$d)[$d]??null:null;
+    $excluded=$d<$start;
+    $credited=!$excluded&&$calendar['notice']==='outage'&&hasCredit($e,$d);
+    $closure=$calendar['notice']==='closed';
+    $absence=!$excluded&&$calendar['notice']==='normal'&&$slots&&!$leave&&!$partial&&!$events?dayVerdict($e,$d,'absence')['outcome']??null:null;
+    $pay=!$excluded&&!$credited&&!$closure&&($leave||$partial||$permissions||$absence)?payEffects($c,$e,$d,$d)[$d]??null:null;
     // A converted day charges a leave unit, so its time away is never a deficit too.
     $converted=$pay['converted']??0;$proposed=$pay['proposed']??0;
     $durations=[];
@@ -288,6 +292,12 @@ function day($c,$e,$d,?int $now=null){
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    $row=compact('pay','absence','proposed','calendar','durations','permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    if($excluded||$credited){
+        $missing=$deficit=$late=$beyond=$early=0;
+        $missedAction=null;
+        if($excluded)$required=$credit=0;
+        else $credit=max(0,$required-$worked);
+    }
+    $row=compact('excluded','credited','closure','pay','absence','proposed','calendar','durations','permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
     return $row+classifyDay($row,$now);
 }

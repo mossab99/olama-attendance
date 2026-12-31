@@ -246,9 +246,9 @@ window.OlamaLeave=function({esc,button,selectField,api,settings,today,staff,mode
  const check=()=>api('leavePreview',{version:settings.version,revision:settings.revision||0,settings:model,day:today});
  // Rules that change other fields need a redraw. Everything else keeps its place.
  const redraws=name=>['lv-index','lv-basis','lv-employee'].includes(name)||(tab==='policies'&&/^lv-(on|open|over|grant|days)\d+$/.test(name));
- function change(t,form){
-   if(t.name==='lv-index'){const next=Number(t.value);t.value=index;collect(form);index=next;}
-   else if(t.name==='lv-employee'){const next=t.value;collect(form);eid=next;}
+ function change(t,form,dirty=true){
+   if(t.name==='lv-index'){const next=Number(t.value);t.value=index;if(dirty)collect(form);index=next;}
+   else if(t.name==='lv-employee'){const next=t.value;if(dirty)collect(form);eid=next;}
    else collect(form);
  }
  function overview(){

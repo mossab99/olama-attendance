@@ -19,8 +19,8 @@ function closePeriod($c,$e,$d,$p){
             $row=day($c,$e,$date);
             $policy=workPolicy($c,$date);
             $cal=$policy['calendarRules']??[];
-            if((!empty($cal['rules'])||!empty($cal['individuals'])||array_filter(array_column($cal['groups']??[],'template')))&&($row['calendar']['type']??'')==='gap')$gaps[]=$date;
-            check($date<today()&&!$row['conflict']&&!$row['pending']&&!$row['missing']&&empty($row['proposed']),'الفترة لم تنته أو توجد حالات معلقة أو تحتاج إلى قرار بتاريخ '.$date,409);
+            if(empty($row['excluded'])&&(!empty($cal['rules'])||!empty($cal['individuals'])||array_filter(array_column($cal['groups']??[],'template')))&&($row['calendar']['type']??'')==='gap')$gaps[]=$date;
+            check($date<today()&&(!empty($row['excluded'])||(!$row['conflict']&&!$row['pending']&&!$row['missing']&&empty($row['proposed']))),'الفترة لم تنته أو توجد حالات معلقة أو تحتاج إلى قرار بتاريخ '.$date,409);
             $snapshot[$date]=$row;
         }
         if(!empty($p['preview']))return compact('gaps');
@@ -47,7 +47,7 @@ function queueActions($person,$r){
 function monitor($c,$d,$p,$export){
     primeReport($d);
     $policy=workPolicy($c,$d);
-    $groupCounts=[]; $eligible=$unrecorded=0;
+    $groupCounts=[];
     $view=can('view');$final=can('final_reports');
     allow($view||$final||can('manage_browsers')||can('transport')||can('review')||can('leave')||can('overtime'));
     if($export)allow(can('export')&&($view||$final));
@@ -88,12 +88,13 @@ function monitor($c,$d,$p,$export){
         $row=day($c,$e,$d);
         if($row['leave'])$digest['leave'][]=$person['name'];
         $first=true;
-        if(!$row['leave']&&empty($person['former']))foreach($row['slots'] as $s){
+        if(empty($row['credited'])&&!$row['leave']&&empty($person['former']))foreach($row['slots'] as $s){
+            if(!empty($row['excluded'])&&empty($s['in']))continue;
             if(($s['authorizedStart']??$s['start'])>$cutoff)continue;
             $ok=!empty($s['in'])&&$s['in']<=$cutoff;
             if($first&&!$ok)$digest['missing'][]=$person['name'];
             if(!$ok&&isset($s['morning']))$digest['boarding'][]=$person['name'];
-            if($ok&&$s['in']>($s['authorizedStart']??$s['start'])+$policy['late']*60)$digest['late'][]=$person['name'];
+            if(empty($row['excluded'])&&$ok&&$s['in']>($s['authorizedStart']??$s['start'])+$policy['late']*60)$digest['late'][]=$person['name'];
             if($first){$due++;$arrived+=(int)$ok;$first=false;}
             elseif(!$ok)$later++;
         }
@@ -101,17 +102,12 @@ function monitor($c,$d,$p,$export){
         if(!empty($p['employee']))foreach(monthDays($d) as $date)$history[]=day($c,$e,$date);
         $groups=groupNames($policy,$e);
         if(!$export&&!$row['leave']&&!$row['pending']&&empty($row['absence'])&&!$first&&recordingOn($c,$e,$d)){
-            $eligible++;
-            $none=(int)empty($row['events']);
-            $unrecorded+=$none;
-            foreach($groups as $id=>$name){
-                $groupCounts[$id]??=compact('name')+['required'=>0,'missing'=>0];
-                $groupCounts[$id]['required']++;
-                $groupCounts[$id]['missing']+=$none;
-            }
+            alertMember($groupCounts,$policy,$person,empty($row['events']),empty($row['events'])&&(bool)failedAttempts($e,$d));
         }
+        $canDecide=can('leave')&&$person['uid']!=get_current_user_id()&&in_array($stage,['open','reopen'],true);
+        $attempts=$canDecide&&($row['calendar']['notice']??'')==='outage'?failedAttempts($e,$d):[];
         $failure=can('audit')?attemptEvidence($e,$d):null;
-        $staff[]=$person+compact('stage','row','history','groups','failure')+['version'=>$period['id']??$policy['_version']??0];
+        $staff[]=$person+compact('stage','row','history','groups','failure','canDecide','attempts')+['version'=>$period['id']??$policy['_version']??0];
     }
     if($export)put('export','',$d,['count'=>count($staff),'cutoff'=>$cutoff,'filter'=>sanitize_key($p['filter']??'all')]);
     if($export)return ['staff'=>array_map(function($u){
@@ -126,9 +122,8 @@ function monitor($c,$d,$p,$export){
             $accounts[]=$person+['balance'=>balance($c,$person['eid'],$d)];
     }
     $morning=readDigest($c,$d);
-    $alert=anomaly($eligible,$unrecorded);
-    $groupAlerts=array_filter($groupCounts,fn($g)=>anomaly($g['required'],$g['missing']));
-    return compact('alert','eligible','unrecorded','groupAlerts','board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit','issues','punchStats');
+    $alerts=alertRows($groupCounts,$d);
+    return compact('alerts','board','accounts','morning','digest','staff','queue','devices','due','arrived','later','cutoff','audit','issues','punchStats');
 }
 // Use the same daily projection (including locked snapshots) as the employee file.
 function monthSummary($c,$d){
@@ -142,14 +137,15 @@ function monthSummary($c,$d){
             foreach($people as $u){
                 $e=(string)$u['eid'];
                 $r=day($c,$e,$date);
-                $out[$e]??=['required'=>0,'worked'=>0,'leave'=>0,'absent'=>0,'late'=>0,'away'=>0,'open'=>0,'days'=>[]];
+                $out[$e]??=['excluded'=>0,'required'=>0,'worked'=>0,'leave'=>0,'absent'=>0,'late'=>0,'away'=>0,'open'=>0,'days'=>[]];
+                $out[$e]['excluded']+=(int)!empty($r['excluded']);
                 $out[$e]['required']+=(int)($r['required']>0);
                 $out[$e]['worked']+=(int)(bool)array_filter(array_column($r['slots'],'in'));
-                $out[$e]['leave']+=$r['leave']?1:(!empty($r['partial'])?0.5:0);
+                $out[$e]['leave']+=!empty($r['closure'])||!empty($r['excluded'])?0:($r['leave']?1:(!empty($r['partial'])?0.5:0));
                 $out[$e]['absent']+=(int)(($r['absence']??'')==='unexcused');
                 $out[$e]['late']+=$r['beyond']??0;
                 $out[$e]['away']+=$r['pay']['away']??0;
-                $out[$e]['open']+=(int)($r['conflict']||$r['pending']||!empty($r['proposed'])||($date<today()&&$r['missing']));
+                $out[$e]['open']+=(int)(empty($r['excluded'])&&($r['conflict']||$r['pending']||!empty($r['proposed'])||($date<today()&&$r['missing'])));
                 $out[$e]['days'][]=$r['status']??'';
             }
         }

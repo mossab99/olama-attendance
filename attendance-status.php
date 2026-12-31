@@ -30,5 +30,8 @@ function classifyDay($r,$now){
             break;
         }
     }
+    if(!empty($r['closure']))$status='holiday';
+    if(!empty($r['credited']))$status='credited';
+    if(!empty($r['excluded']))$status='excluded';
     return compact('status','flags');
 }

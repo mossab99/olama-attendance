@@ -325,6 +325,7 @@ function dispatch($op,$p){
     if($op==='rounds')return transportMonth($c,$d);
     if($op==='trips')return transportCatalog($c,$d);
     if($op==='monthSummary')return monthSummary($c,$d);
+    if($op==='outageCredit')return decideCredit($c,$d,$p);
     if($op==='dayNotice')return decideNotice($c,$d,$p);
     if($op==='exceptions'){
         allow(can('leave'));
@@ -345,7 +346,7 @@ function dispatch($op,$p){
         $settings=$p['settings']??null;
         if(is_array($settings))unset($settings['_version'],$settings['_published']);
         check(is_array($settings)&&strlen(wp_json_encode($settings))<1000000);
-        $settings['reviewStart']=dateOK($settings['reviewStart']??$c['reviewStart']??today());
+        $settings['reviewStart']=dateOK($settings['reviewStart']??$c['reviewStart']??DEFAULT_REVIEW_START);
         guardCalendarGroups($draft['settings']??$c,$settings);
         validateClockTolerance($settings);
         $settings['clockTolerance']??=120;

@@ -1,0 +1,91 @@
+# Run from the plugin root with a temporary output directory. Uses only synthetic data.
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+import sys
+lab=Path(sys.argv[1])
+with sync_playwright() as play:
+ b=play.chromium.launch(channel='chrome',headless=True)
+ p=b.new_page(viewport={"width":1280,"height":850})
+ p.set_default_timeout(2500)
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ def handle(d):
+  errors.append(d.message)
+  d.dismiss()
+ p.on('dialog',handle)
+ p.set_content('<meta charset="utf-8"><main id="oa" dir="rtl"></main>')
+ for f in ['calendar-editor','portal']: p.add_style_tag(path=f+'.css')
+ p.evaluate("""()=>{
+ const person={eid:'001',uid:3,name:'موظف تجريبي'},today='2027-02-02',now=1801551600;
+ const row={d:today,slots:[{start:now-7200,finish:now+10000,in:now-6900}],actions:[{key:'0-out',gps:true}],status:'working',worked:0,running:6900,required:17200,events:{'0-in':now-6900},calendar:{type:'work'},missing:1,credit:0,beyond:120,late:200,pending:0,approved:0,early:0,deficit:0};
+ const queue=[{...person,type:'correction',reason:'مراجعة',day:today,id:12,key:'0-in',effective:now,status:'pending',actions:['approved','rejected']}];
+ const alert={group:'g',name:'المعلمون',day:today,missing:10,required:10,none:[person],failed:[],suggestOutage:false};
+ const outage={...person,eid:'002',name:'اختبار العطل',stage:'open',canDecide:true,attempts:[{stamp:now,outcome:'timeout',ref:88}],groups:{g:'المعلمون'},row:{...row,calendar:{notice:'outage'}}};
+ const replies={
+ state:{caps:'self view review leave manage_browsers transport configure manage_sites manage_schedules audit prepare'.split(' '),now,person,today,day:row,history:[row],week:Array(7).fill(row),balance:{},requests:[],device:'approved',eligible:true},
+ settings:{reviewStart:today,version:1,calendar:[],staff:[person],campus:{lat:0,lng:0},settings:{calendarRules:{groups:[{id:'g',name:'المعلمون',staff:['001']}]},mode:'active',validity:365,late:10,early:10,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}},
+ monitor:{alerts:[alert],staff:[outage,{...person,stage:'open',row,history:[row],groups:{g:'المعلمون'}}],devices:[],queue,board:[],issues:[],accounts:[],audit:[],digest:{leave:[]},due:1,arrived:1,cutoff:now},
+ monthSummary:{'001':{required:1,worked:1,leave:0,absent:0,late:100,away:0,open:0,days:['present']}},exceptions:{open:[{...person,subject:'absence',day:today},{...person,eid:'004',name:'مراجعة فردية',subject:'absence',day:today}],decided:[],alerts:[alert]},draft:{revision:1}};
+ window.oaPortal={admin:true,url:'/',language:'ar',portal:'/'};
+ window.oaPhone={request:(path,data,cb)=>cb(null,replies[path.split('?')[0]]),connection(){},modeLink:()=>'',notices:()=>'',face:(view,f,style)=>style?' oa-on':'',duration:()=>''}
+ }""")
+ for f in ['calendar-editor','leave-editor','settings','monitor','employee','portal']:p.add_script_tag(path=f+'.js')
+ def click(op,val=''):
+  selector=f'button[data-op="{op}"]'+(f'[data-value="{val}"]' if val else '')
+  p.locator(selector).first.click()
+  if errors:raise Exception(errors)
+ def snap(name):
+  p.screenshot(path=lab/(name+'.png'))
+  assert p.evaluate('document.body.scrollWidth<=innerWidth'),name
+ try:
+  click('tab','settings')
+  snap('overview')
+  for val in ['7|people','7|schedule','1|schedule','2|schedule','5|leaves','0|punch','3|punch','4|reports','6|reports','9|overview']:
+   click('destination',val)
+   assert p.locator('#changes').inner_text()=='0',val
+   if val=='7|people':
+    for tab in ['members','service','groups']:click('cal','tab|'+tab)
+   if val=='7|schedule':
+    for tab in ['types','templates','holidays','duties','preview']:click('cal','tab|'+tab)
+   if val=='5|leaves':
+    for tab in ['general','types','permits','policies','people','preview']:click('leave','tab|'+tab)
+   if val=='0|punch':
+    p.locator('[name=reviewStart]').fill('2027-01-01')
+    p.locator('[name=reviewStart]').dispatch_event('change')
+    assert p.locator('#changes').inner_text()=='1'
+    p.locator('[name=reviewStart]').fill('2027-02-02')
+    p.locator('[name=reviewStart]').dispatch_event('change')
+   assert p.locator('#changes').inner_text()=='0',val
+  click('panel','8')
+  click('tab','monitor')
+  snap('today')
+  click('inspectDay')
+  assert p.locator('dialog [name=groups]').is_checked()
+  click('dismiss')
+  p.locator('.oa-credit summary').first.click()
+  assert not p.locator('[name=credit0]').is_checked()
+  assert '#88' in p.locator('.oa-credit').first.inner_text()
+  p.locator('[name=credit0]').check()
+  click('credit')
+  assert 'اختبار العطل' in p.locator('dialog').inner_text()
+  click('dismiss')
+  for area in ['inbox','profiles','month','staff','inbox','queue','devices','verdicts','profiles','accounts','staff','audit','inbox']:
+   click('area',area)
+  snap('inbox')
+  assert p.locator('[data-op=verdict]').count()==2
+  assert 'مراجعة فردية' in p.locator('.inbox-table').inner_text()
+  click('area','profiles')
+  click('staffInfo','001')
+  click('dismiss')
+  p.set_viewport_size({'width':360,'height':780})
+  click('area','today')
+  snap('small')
+  click('tab','home')
+  snap('phone')
+  click('tab','history')
+  snap('history')
+  assert not errors,errors
+  print("PASS settings, alerts, selective credits, mobile and desktop")
+ finally:
+  if errors: print(errors)
+  b.close()

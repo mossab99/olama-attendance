@@ -8,6 +8,7 @@ function check($ok,$msg='بيانات غير صالحة',$code=400){
 }
 // Olama School owns the similarly named olama_attendance student table.
 const SCHEMA_VERSION='3';
+const DEFAULT_REVIEW_START='2027-01-01';
 function table(){global $wpdb;return $wpdb->prefix.'olama_staff_attendance_events';}
 function install(){
     global $wpdb;
@@ -183,9 +184,9 @@ function config(){
     global $wpdb;
     $id=$wpdb->get_var('SELECT MAX(id) FROM '.table()." WHERE kind='config'");
     check(!$wpdb->last_error,'تعذر قراءة الإعدادات',503);
-    if(!$id)return ['mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];
+    if(!$id)return ['reviewStart'=>DEFAULT_REVIEW_START,'mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];
     $record=last(rows('config',null,null,null,$id));
-    return ['_published'=>$record['day'],'_version'=>$record['id']]+$record['settings']+['reviewStart'=>get_option('oa_review_start')?:today()];
+    return ['_published'=>$record['day'],'_version'=>$record['id']]+$record['settings']+['reviewStart'=>DEFAULT_REVIEW_START];
 }
 // Use the latest publication on or before the workday. The first publication
 // also supplies the baseline for any explicitly backdated initial plans.

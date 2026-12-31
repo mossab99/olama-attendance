@@ -15,9 +15,9 @@ function newPlan(){
  return {name:'الدوام المدرسي',from:state.today,to:year?.end||end.toISOString().slice(0,10),days:[0,1,2,3,4],priority:0,staff:[],shifts:[['07:30','14:30','school']]};
 }
 const cloneSettings=value=>JSON.parse(JSON.stringify(value));
-function initModel(){
+function initModel(draft){
  panel=9;
- model=cloneSettings(settings.draft||(settings.version?settings.settings:{mode:'off',validity:365,late:10,early:5,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}));
+ model=cloneSettings(draft||(settings.version?settings.settings:{mode:'off',validity:365,late:10,early:5,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}));
  model.reviewStart??=settings.reviewStart||state.today;
  for(const k of ['sites','scope','balances'])model[k]={...model[k]};
  if(model.clockTolerance==null)model.clockTolerance=120;
@@ -96,8 +96,19 @@ function fields(){
  case 8:return selectField('وضع التسجيل','mode',Object.entries(modes),c.mode)+button('المشاركون في التجربة','panel',3)+button('تقويم الموظفين وفحص التغطية','panel',7)+'<p>تكليفات التقويم والعطل · '+calendarLinks(c)+'</p>'+leaveEditor.overview()+recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
+let signature;
+function formValues(f){
+ return JSON.stringify([...new FormData(f)].filter(([name])=>!['plan','scopeUser','jump','cal-index','lv-index','lv-employee'].includes(name)));
+}
+function mounted(){
+ const f=root.querySelector('#oaeditor');
+ f.onsubmit=ev=>ev.preventDefault();
+ signature=formValues(f);
+}
 function collect(){
  const f=root.querySelector('#oaeditor');if(!f)return;
+ if(formValues(f)===signature)return;
+ signature=formValues(f);
  const data=new FormData(f),c=model,p=c.plans[selectedPlan];
  const number=k=>data.get(k)===''?null:Number(data.get(k));
  if(panel===0){c.reviewStart=data.get('reviewStart');c.mode=data.get('mode');c.clockTolerance=number('clockTolerance');for(const k of ['radius','accuracy'])c.sites.school[k]=number(k);}
@@ -130,8 +141,10 @@ const folders=[
 ];
 let base;
 function changeCount(){
- const keys=new Set([...Object.keys(model),...Object.keys(base)]);
- return [...keys].filter(k=>!k.startsWith('_')&&JSON.stringify(model[k])!==JSON.stringify(base[k])).length;
+ const normalize=x=>JSON.parse(window.OlamaSettings.normalized(x));
+ const a=normalize(model),b=normalize(base);
+ const keys=new Set([...Object.keys(a),...Object.keys(b)]);
+ return [...keys].filter(k=>JSON.stringify(a[k])!==JSON.stringify(b[k])).length;
 }
 function overview(){
  const cal=model.calendarRules;
@@ -172,7 +185,7 @@ function setup(){
 }
 function redraw(){
  root.querySelector('.body').innerHTML=setup();
- root.querySelector('#oaeditor').onsubmit=ev=>ev.preventDefault();
+ mounted();
 }
 function validateModel(){
  const c=model,s=c.sites.school;
@@ -247,13 +260,11 @@ async function click(b,value,e,ref){
  }
 }
 function change(t){
- if(t.closest('#oaeditor')&&panel!==7&&panel!==5){
+ if(t.closest('#oaeditor')&&!(panel===5&&leaveEditor.redraws(t.name))){
    collect();root.querySelector('#changes').textContent=changeCount();
  }
-
- if((panel===5||panel===7)&&t.closest('#oaeditor'))root.querySelector('#changes').textContent=Math.max(1,changeCount());
  if(panel===5&&leaveEditor.redraws(t.name)){
-   leaveEditor.change(t,root.querySelector('#oaeditor'));redraw();return;
+   leaveEditor.change(t,root.querySelector('#oaeditor'),formValues(root.querySelector('#oaeditor'))!==signature);redraw();return;
  }
  if(panel===7&&(t.name.startsWith('cal-audience')||/^cal-kind\d+$/.test(t.name))){collect();redraw();return;}
  if(panel===7&&t.name.startsWith('cal-off')){collect();redraw();return;}
@@ -273,6 +284,23 @@ function change(t){
 
 }
 initModel();
-base=cloneSettings(settings.revision?settings.settings:model);
-return {setup,click,change};
+base=cloneSettings(model);
+if(settings.draft)initModel(settings.draft);
+return {setup,click,change,mounted};
+};
+
+// Compare effective values without rewriting the submitted configuration.
+window.OlamaSettings.normalized=function(value){
+ function canonical(x){
+   if(Array.isArray(x))return x.length?x.map(canonical):null;
+   if(!x||typeof x!=='object')return x;
+   const pairs=[];
+   for(const k of Object.keys(x).sort()){
+     const v=canonical(x[k]);
+     if(v===null||v===undefined||v===''||k==='_version'||k==='_published')continue;
+     pairs.push([k,v]);
+   }
+   return pairs.length?Object.fromEntries(pairs):null;
+ }
+ return JSON.stringify(canonical({clockTolerance:120,...value})||{});
 };

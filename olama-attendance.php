@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.6.0
+ * Version: 0.6.1
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -28,7 +28,6 @@ const CAPS = [
 register_activation_hook(__FILE__, __NAMESPACE__.'\install');
 register_activation_hook(__FILE__, __NAMESPACE__.'\syncDigest');
 add_action('init',function(){
-    if(!get_option('oa_review_start'))add_option('oa_review_start',today(),'','no');
     if(!wp_next_scheduled('oa_expire_evidence'))wp_schedule_event(time()+3600,'daily','oa_expire_evidence');
     if(get_option('oa_schema')!==SCHEMA_VERSION) install();
 });
@@ -57,7 +56,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.6.0',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.6.1',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
@@ -133,7 +132,7 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone','leavePreview','leaveReport','verdict','exceptions','monthSummary','dayNotice'] as $op){
+    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone','leavePreview','leaveReport','verdict','exceptions','monthSummary','dayNotice','outageCredit'] as $op){
         $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds','exceptions','monthSummary'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',

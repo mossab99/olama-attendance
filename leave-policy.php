@@ -185,6 +185,7 @@ function conversions($requests,$loadEvents){
 }
 // One projection for balances, conversions and pay. Nothing derived is stored.
 function leaveAccount($cfg,$e,$year,$extra=[]){
+    $start=$cfg['reviewStart']??'';
     $p=leavePeriod($cfg,$year);
     if($p['to']<today())$cfg=workPolicy($cfg,$p['to']);
     $rules=entitlements($cfg,$e);$out=$early=$ends=[];
@@ -212,6 +213,9 @@ function leaveAccount($cfg,$e,$year,$extra=[]){
         if(isset($out[$a['category']]))$out[$a['category']]['adjusted']+=$a['amount'];
     }
     $requests=requests($e,$p['from'],$p['to']);
+    foreach($requests as $id=>$r){
+        if(in_array($r['type'],['leave','permission'],true)&&exemptCharge(['reviewStart'=>$start],$e,$r['day']))unset($requests[$id]);
+    }
     foreach($extra as $i=>$r)$requests["new$i"]=$r;
     foreach($requests as $r){
         if($r['type']!=='leave'||!in_array($r['status'],['pending','approved'],true))continue;
@@ -265,6 +269,7 @@ function payEffects($c,$e,$from,$to){
     $list=requests($e,$from,$to);$permits=[];$account=[];
     foreach($list as $r){
         if($r['status']!=='approved')continue;
+        if(exemptCharge($c,$e,$r['day']))continue;
         if($r['type']==='leave'){
             $units=$r['units']??1;
             $unpaid=($r['classification']??'paid')==='unpaid'?$units:($r['over']??0);
@@ -277,7 +282,7 @@ function payEffects($c,$e,$from,$to){
     foreach(rows('verdict',$e,$from,$to) as $r)if($r['subject']==='absence')$absences[$r['day']]=$r['outcome'];
     foreach($absences as $d=>$outcome){
         // A later punch, correction or approved leave replaces the absence.
-        if(dayNotice($e,$d)!=='normal'||$outcome!=='unexcused'||rows('event',$e,$d,$d)||!schedule($c,$e,$d))continue;
+        if(exemptCharge($c,$e,$d)||dayNotice($e,$d)!=='normal'||$outcome!=='unexcused'||rows('event',$e,$d,$d)||!schedule($c,$e,$d))continue;
         foreach($list as $r)if($r['day']===$d&&$r['status']==='approved'&&in_array($r['type'],['leave','correction'],true))continue 2;
         $add($d,'absent',1);
     }
@@ -442,7 +447,7 @@ function leaveReport($c,$d,$p){
         $final=in_array($stage,['approve','close'],true);
         if(!$manage&&!$final)continue;
         // Approved months report the figures that were approved.
-        $days=$final?array_column($period['snapshot']??[],'pay'):payEffects(workPolicy($c,$to),$e,$from,$to);
+        $days=($final||$stage==='prepare')?array_column($period['snapshot']??[],'pay'):payEffects(['reviewStart'=>$c['reviewStart']??'']+workPolicy($c,$to),$e,$from,$to);
         $sum=['paid'=>0,'unpaid'=>0,'absent'=>0,'converted'=>0,'away'=>0,'seconds'=>0];
         foreach($days as $x)foreach($sum as $k=>$v)$sum[$k]+=$x[$k]??0;
         $policy=policyOf($c,$e);
@@ -489,7 +494,7 @@ function dayExceptions($c,$d,$scoped){
     $today=today();
     try{
         for($date=$from;$date<=$to;$date=date('Y-m-d',strtotime("$date +1 day"))){
-            primeDay($date);$required=$missing=0;
+            primeDay($date);$counts=[];$policy=workPolicy($c,$date);
             foreach($staff as $person){
                 $e=(string)$person['eid'];
                 if($scoped&&!scope($c,$e))continue;
@@ -500,14 +505,15 @@ function dayExceptions($c,$d,$scoped){
                 if(!absenceWindowEnded($slots,$c,$today))continue;
                 foreach($list as $r)if($r['status']==='pending'||($r['status']==='approved'&&in_array($r['type'],['leave','correction'],true)))continue 2;
                 if(!in_array(period($e,$date)['stage']??'open',['open','reopen'],true))continue;
-                $required++;
-                if(rows('event',$e,$date,$date))continue;
-                $item=$person+['day'=>$date,'subject'=>'absence','units'=>1,'start'=>$slots[0]['start'],'finish'=>end($slots)['finish']];
+                $punched=rows('event',$e,$date,$date);
                 $v=dayVerdict($e,$date,'absence');
+                if(!$v)alertMember($counts,$policy,$person,!$punched,!$punched&&(bool)failedAttempts($e,$date));
+                if($punched)continue;
+                $item=$person+['day'=>$date,'subject'=>'absence','units'=>1,'start'=>$slots[0]['start'],'finish'=>end($slots)['finish']];
                 if($v)$decided[]=$item+['outcome'=>$v['outcome'],'reason'=>$v['reason']];
-                else {$missing++;$open[]=$item;}
+                else $open[]=$item;
             }
-            if(anomaly($required,$missing))$alerts[]=['day'=>$date]+compact('required','missing');
+            array_push($alerts,...alertRows($counts,$date));
         }
     }finally{$GLOBALS['oaRead']=[];}
     foreach(array_keys($convertible) as $e){
