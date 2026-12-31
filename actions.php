@@ -123,9 +123,9 @@ function punch($op,$c,$e,$p){
     $verifyMs=(int)round(microtime(true)*1000);
     $clock=$gps?assessClock($a,$p,$verifyMs,$tolerance):[];
     $checkTime=isset($clock['appliedMs'])?$verifyMs/1000:$now;
-    $outcome=$gps?geo($site,$p['reading']??[],$checkTime,$clock):'escort';
+    $outcome=$gps?geo($site,$p['reading']??[],$checkTime,$clock,$outsideBand):'escort';
     // Browser-reported errors only refine failed readings, never authorize a punch.
-    if($outcome==='invalid'&&empty($p['reading'])&&in_array($p['locationError']??null,['denied','unavailable','timeout','unsupported'],true))
+    if($outcome==='invalid'&&empty($p['reading'])&&in_array($p['locationError']??null,['denied','unavailable','timeout','unsupported','cancelled'],true))
         $outcome=$p['locationError'];
     if(in_array($outcome,['inside','escort'],true)){
         check(!isset($day['events'][$key]),'مسجل مسبقاً',409);
@@ -133,7 +133,7 @@ function punch($op,$c,$e,$p){
     }
     $metrics=$gps?gpsMetrics($site,$p,$checkTime,$outcome,$clock):null;
     put('result',$e,$d,compact('ref','outcome','metrics')+['interface'=>$a['interface']??null,'release'=>ATTENDANCE_RELEASE]);
-    return compact('outcome','ref')+['detail'=>$metrics['detail']??null];
+    return compact('outcome','ref')+['outsideBand'=>$outsideBand??null,'detail'=>$metrics['detail']??null];
 }
 function submit($c,$e,$d,$p){
     editable($e,$d);
@@ -348,7 +348,8 @@ function dispatch($op,$p){
                 }
                 $slots[]=array_intersect_key($slot,array_flip(['in','out','finish']))+compact('times');
             }
-            return $state+['day'=>array_intersect_key($current,array_flip(['d','actions','conflict','leave']))+compact('slots')];
+            $offset=$zone->getOffset(new \DateTimeImmutable());
+            return $state+['day'=>compact('offset')+array_intersect_key($current,array_flip(['d','actions','conflict','leave','events','nextAction','durations','worked','missing']))+compact('slots')];
         }
         $history=[];
         if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);

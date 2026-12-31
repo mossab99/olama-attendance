@@ -106,3 +106,15 @@ verifyTest(clockCase(-90000,1000,120,50,0,['lat'=>0.01])[0]==='outside','compens
 $old=['timestamp'=>$now*1000-90000]+$reading;
 $fake=assessClock([],['reading'=>$old,'timing'=>['clockDeltaMs'=>-90000],'clockTolerance'=>500],$now*1000,120);
 verifyTest(geo($site,$old,$now,$fake)==='stale','unanchored timing fields never authorize an old reading');
+
+verifyTest(phoneInfo(['agent'=>'Embedded','ua'=>'private'])===['agent'=>'Embedded'],'embedded browser classification excludes raw agent');
+$band=null;
+verifyTest(geo($site,['lat'=>rad2deg(144/6371000)]+$reading,$now,[],$band)==='outside'&&$band===40,'rounded distance beyond perimeter');
+verifyTest(geo($site,['lat'=>1]+$reading,$now,[],$band)==='outside'&&$band===500,'distance capped at 500 m');
+$cancel=[
+    ['kind'=>'attempt','id'=>10,'stamp'=>$now-90,'key'=>'0-in','gps'=>true],
+    ['kind'=>'result','ref'=>10,'stamp'=>$now-85,'outcome'=>'cancelled']
+];
+$counts=[];
+countPunches($counts,$cancel,$now);
+verifyTest(!$counts&&technicalHistory($cancel,$now)===null,'cancelled location acquisition is neither a failure nor a success');

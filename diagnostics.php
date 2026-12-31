@@ -2,7 +2,7 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
-const ATTENDANCE_RELEASE='0.3.5';
+const ATTENDANCE_RELEASE='0.3.6';
 const CLOCK_TOLERANCES=[30,60,120];
 function clockTolerance($policy){
     $seconds=$policy['clockTolerance']??120;
@@ -91,7 +91,7 @@ function gpsMetrics($site,$payload,$now,$outcome,$clock=[]){
 // Report only coarse, allowlisted client information. Never copy request bodies into the log.
 function phoneInfo($p){
     $info=[];
-    foreach(['os'=>['iOS','Android','Other'],'agent'=>['Safari','Chrome','Firefox','Edge','Samsung','Other'],'interface'=>['full','lite']] as $field=>$values)
+    foreach(['os'=>['iOS','Android','Other'],'agent'=>['Safari','Chrome','Firefox','Edge','Samsung','Embedded','Other'],'interface'=>['full','lite']] as $field=>$values)
         if(in_array($p[$field]??null,$values,true))$info[$field]=$p[$field];
     if(isset($info['os'])&&$info['os']!=='Other'&&is_int($p['osMajor']??null)&&$p['osMajor']>=1&&$p['osMajor']<=99)$info['osMajor']=$p['osMajor'];
     return $info;
@@ -177,6 +177,7 @@ function technicalHistory($rows,$now){
                 if(!$attempt)continue 2;
                 $key=$attempt['key'];$info+=phoneInfo($attempt);
                 $reason=$r['outcome'];$group='punch:'.$key;
+                if($reason==='cancelled')break;
                 $failure=!in_array($reason,['inside','escort'],true);
                 if(!$failure){$resolve($group,$stamp);$succeeded[$key]=$stamp;}
                 break;
@@ -225,6 +226,7 @@ function countPunches(&$groups,$rows,$now){
         if($r['kind']!=='attempt')continue;
         $id=$r['id'];$key=$r['key'];$start=(int)$r['stamp'];
         $result=$results[$id]??null;
+        if(($result['outcome']??null)==='cancelled')continue;
         $reason=$result['outcome']??$stops[$id]['reason']??($now-$start>60?'unfinished':'pending');
         $ok=in_array($reason,['inside','escort'],true);
         $release=$result['release']??$r['release']??'unknown';

@@ -4,10 +4,10 @@ const vm=require('node:vm');
 const loader=require('node:fs').readFileSync(__dirname+'/../phone.js','utf8');
 const source=require('node:fs').readFileSync(__dirname+'/../portal.js','utf8');
 
-async function simulate(device,geo,gps=true,day=null,attempt={}){
+async function simulate(device,geo,gps=true,day=null,attempt={},language="en"){
  const feedback={},noop=()=>{},root={setAttribute:noop,removeAttribute:noop,querySelector:selector=>selector==="#oa-punch-feedback"?feedback:null};
  const context={document:{getElementById:()=>root,addEventListener:noop},window:{addEventListener:noop},
-  navigator:{geolocation:geo},oaPortal:{url:'/',language:'en',portal:'/dawami/'},URLSearchParams,setInterval:noop,setTimeout:(f,ms)=>ms===400?queueMicrotask(f):setTimeout(f,ms),clearTimeout,
+  navigator:{geolocation:geo},oaPortal:{url:'/',language,portal:'/dawami/'},URLSearchParams,setInterval:noop,setTimeout:(f,ms)=>ms===400?queueMicrotask(f):setTimeout(f,ms),clearTimeout,
   alert:msg=>{context.message=msg;},confirm:msg=>{context.message=msg;return false;},
   fetch:async(path,options)=>{
    let result;
@@ -108,7 +108,7 @@ function basicBrowser(responses){
   }
  }
  const context={window:{JSON,XMLHttpRequest:XHR,addEventListener(){},setInterval(){},location:{search:''}},
-  document:{getElementById:()=>root},XMLHttpRequest:XHR,navigator:{},setTimeout:fn=>fn(),
+  document:{getElementById:()=>root},XMLHttpRequest:XHR,navigator:{},setTimeout:fn=>fn(),clearTimeout() {},
   oaPortal:{url:'/api/',language:'en',portal:'/',logout:'/exit',renew:'/wp-ajax?refresh',nonce:'stale'}};
  vm.runInNewContext(loader,context);
  return {root,requests,phone:context.window.oaPhone};
@@ -239,4 +239,90 @@ test('clock guidance distinguishes an exceeded limit from a poor connection',()=
  const {phone}=basicBrowser([[200,legacyState]]);
  assert.match(phone.help('stale',0,0,'clockLimit'),/exceeds/);
  assert.match(phone.help('stale',0,0,'unstableClock'),/connection/);
+});
+
+function resumable(userAgent,responses,clock=Date){
+ const requests=[],events={},root={setAttribute(){},removeAttribute(){}};
+ class XHR{
+  open(method,url){this.url=url;}
+  setRequestHeader(){}
+  send(){requests.push(this.url);[this.status,this.responseText]=responses.shift();this.responseText=JSON.stringify(this.responseText);this.onload();}
+ }
+ const document={hidden:false,getElementById:id=>id==='oa'?root:null,addEventListener:(name,fn)=>events[name]=fn};
+ const context={Date:clock,document,XMLHttpRequest:XHR,navigator:{userAgent},setTimeout:fn=>fn(),clearTimeout(){},
+  window:{JSON,XMLHttpRequest:XHR,addEventListener(){},setInterval(){},location:{search:''}},
+  oaPortal:{url:'/api/',language:'en',portal:'/',logout:'/exit',nonce:'n'}};
+ vm.runInNewContext(loader,context);
+ return {root,requests,events,document,phone:context.window.oaPhone};
+}
+test('basic mode refreshes a tab that returns to the foreground',()=>{
+ const later={...legacyState,day:{...legacyState.day,d:'2026-12-31'}};
+ const {root,requests,events,document}=resumable('',[[200,legacyState],[200,later]]);
+ document.hidden=true;events.visibilitychange();
+ assert.equal(requests.length,1);
+ document.hidden=false;events.visibilitychange();
+ assert.equal(requests.length,2);
+ assert.match(root.innerHTML,/2026-12-31/);
+});
+test('returning from phone settings keeps a recent failure and its correction button',()=>{
+ const {root,requests,events}=resumable('',[[200,legacyState],[200,{token:'t',gps:true,accuracy:35}],[200,{outcome:'unsupported',ref:9}]]);
+ root.onclick({target:{getAttribute:()=>'punch:0'}});
+ assert.match(root.innerHTML,/Request correction/);
+ events.visibilitychange();
+ assert.equal(requests.length,3);
+ assert.match(root.innerHTML,/Request correction/);
+});
+test('in-app browsers are told to open Safari or Chrome, regular browsers are not',()=>{
+ const ios='Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ';
+ const android='Mozilla/5.0 (Linux; Android 13; SM-A135F';
+ const chrome=' AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36';
+ for(const ua of [ios+'Mobile/15E148 [FBAN/FBIOS;FBAV/440.0]',ios+'Mobile/15E148',android+'; wv)'+chrome])
+  assert.match(resumable(ua,[[200,legacyState]]).phone.help('denied'),/inside another app/);
+ for(const ua of [ios+'Version/17.0 Mobile/15E148 Safari/604.1',ios+'CriOS/120.0 Mobile/15E148 Safari/604.1',android+')'+chrome])
+  assert.doesNotMatch(resumable(ua,[[200,legacyState]]).phone.help('denied'),/inside another app/);
+});
+
+test('ten minutes of recovery start at failure even on a long-open basic page',()=>{
+ let time=1800000000000;
+ const {root,requests,events}=resumable('',[[200,legacyState],[200,{token:'abc',gps:true}],[200,{outcome:'denied',ref:17}],[200,legacyState]],{now:()=>time});
+ time+=660000;
+ root.onclick({target:{getAttribute:()=>'punch:0'}});
+ time+=5000;events.visibilitychange();
+ assert.equal(requests.length,3);
+ assert.match(root.innerHTML,/Request correction/);
+ time+=600000;events.visibilitychange();
+ assert.equal(requests.length,4);
+});
+test('a failed departure preserves the recorded arrival and links retries to the first attempt',()=>{
+ const state={...legacyState,now:1800000000,day:{...legacyState.day,actions:[{key:'0-out',gps:true}],
+  slots:[{in:1799992800,times:{in:'07:00',start:'07:00',finish:'15:00'}}],durations:[6200]}};
+ const {root}=basicBrowser([[200,state],[200,{token:'a',gps:true}],[200,{outcome:'outside',ref:8,outsideBand:40}],
+   [200,{token:'b',gps:true}],[200,{outcome:'denied',ref:9}]]);
+ const punch=()=>root.onclick({target:{getAttribute:()=>'punch:0'}});
+ punch();
+ assert.match(root.innerHTML,/40 m/);
+ punch();
+ assert.match(root.innerHTML,/First attempt #8/);
+ assert.match(root.innerHTML,/Attempt #9/);
+ assert.match(root.innerHTML,/oa-stamp in recorded/);
+ assert.match(root.innerHTML,/1:43:20/);
+});
+test('countdown and duration discard fractional seconds',()=>{
+ const {phone}=basicBrowser([[200,legacyState]]);
+ assert.equal(phone.duration(7439.99),'2:03:59');
+ const face=phone.face({now:90,day:{slots:[{}],actions:[],nextAction:{opens:150,key:'0-in'}}},String);
+ assert.match(face,/0:01:00/);
+});
+test('full mode uses the server shift duration even when raw elapsed time differs',async()=>{
+ const {html}=await simulate('approved',null,true,{slots:[{in:now-7200,out:now,finish:now}],events:{},actions:[],durations:[6000],missing:0});
+ assert.match(html,/1:40:00/);
+ assert.match(html,/oa-done/);
+});
+
+test('Arabic receipts keep Arabic labels and use 0-9 for times and dates',async()=>{
+ const stamp=Date.parse('2026-12-30T11:35:00+03:00')/1000;
+ const {html}=await simulate('approved',null,true,{slots:[{in:stamp,start:stamp,finish:stamp+3600}],actions:[],events:{},missing:1},{},'ar');
+ assert.match(html,/تم تسجيل حضورك/);
+ assert.match(html,/11:35/);
+ assert.doesNotMatch(html,/[٠-٩]/);
 });

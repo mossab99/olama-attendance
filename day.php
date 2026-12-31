@@ -6,7 +6,7 @@ function at($day,$clock){
     check(is_string($clock)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$clock));
     return (new \DateTimeImmutable("$day $clock",new \DateTimeZone('Asia/Amman')))->getTimestamp();
 }
-function geo($site,$reading,$now,$clock=[]){
+function geo($site,$reading,$now,$clock=[],&$outsideBand=null){
     foreach(['lat'=>90,'lng'=>180,'accuracy'=>100000,'timestamp'=>PHP_INT_MAX] as $key=>$limit){
         $v=$reading[$key]??null;
         if(!(is_int($v)||is_float($v))||!is_finite($v)||abs($v)>$limit)return 'invalid';
@@ -18,6 +18,7 @@ function geo($site,$reading,$now,$clock=[]){
     $x=deg2rad($site['lat']);$y=deg2rad($reading['lat']);
     $h=sin(($x-$y)/2)**2+cos($x)*cos($y)*sin(deg2rad($site['lng']-$reading['lng'])/2)**2;
     $d=12742000*asin(sqrt(min(1,$h)));
+    if($d-$a>$site['radius'])$outsideBand=min(500,max(10,10*(int)round(($d-$site['radius'])/10)));
     return $d+$a<=$site['radius']+1e-6?'inside':($d-$a>$site['radius']?'outside':'boundary');
 }
 function validateClockTolerance($c){
@@ -152,6 +153,7 @@ function day($c,$e,$d,?int $now=null){
         }
     }
     $permissionStats=[];$segments=null;$stops=[];
+    $durations=[];
     $running=$settled=$required=$worked=$late=$beyond=$early=$missing=$credit=0;
     $actions=[];$nextAction=$missedAction=null;
     foreach($slots as $i=>&$s){
@@ -217,12 +219,15 @@ function day($c,$e,$d,?int $now=null){
             $segments=escortSegments($s,$stops,$away);
         }
         $steps['out']=[$b,isset($s['afternoon'])];
+        $durations[$i]=null;
         if($in&&$out){
             if($in>=$out)$conflict=true;
-            $worked+=max(0,$out-$in-$away);
+            $durations[$i]=max(0,$out-$in-$away);
+            $worked+=$durations[$i];
         }
         if($in&&!$out&&$now<$b){
-            $running+=max(0,($x&&!$y?$x:$now)-$in-$away);
+            $durations[$i]=max(0,($x&&!$y?$x:$now)-$in-$away);
+            $running+=$durations[$i];
         }
         if($out||$now>=$b)$settled+=max(0,$s['finish']-$s['start']);
         foreach($steps as $key=>[$due,$bus]){
@@ -261,5 +266,5 @@ function day($c,$e,$d,?int $now=null){
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    return compact('permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    return compact('durations','permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
 }

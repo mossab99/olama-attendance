@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.5
+# Olama Attendance 0.3.6
 
 The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
@@ -76,6 +76,12 @@ The earliest accepted server attempt is grouped by employee, attendance day, shi
 The tab can retain up to six recent connection reports per account in session storage for retry on reconnect or a later state read. Queued reports contain only day, movement key and client timestamp. They cannot create a punch. Events before the app loads or after the session is lost may be unavailable.
 
 Local regression commands include php tests/diagnostics.php, php tests/diagnostic-route.php and node --test tests/phone.test.js.
+
+## 0.3.6 employee punches
+
+Full and basic modes show the current action, scheduled shift, recorded times and server-calculated shift duration. The countdown only requests fresh state when the window opens. The server decides which actions are available. Location retries stay within the same attempt. Cancelling during acquisition closes the attempt without an attendance event. Cancelled attempts are excluded from success and failure counts.
+
+An outside reading can show a rounded estimate of distance beyond the perimeter in 10 m increments, capped at 500 m. This estimate has no effect on verification. An embedded browser hint is advisory. The diagnostic field records only a browser category. Browser storage may expire earlier than the configured approval, including Chrome's [cookie lifetime limit](https://developer.chrome.com/blog/cookie-max-age-expires).
 
 ## 0.3.5 location diagnostics and daily measures
 
