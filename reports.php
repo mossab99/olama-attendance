@@ -18,7 +18,8 @@ function closePeriod($c,$e,$d,$p){
         foreach(monthDays($d) as $date){
             $row=day($c,$e,$date);
             $policy=workPolicy($c,$date);
-            if(!empty($policy['calendarRules']['rules'])&&($row['calendar']['type']??'')==='gap')$gaps[]=$date;
+            $cal=$policy['calendarRules']??[];
+            if((!empty($cal['rules'])||!empty($cal['individuals'])||array_filter(array_column($cal['groups']??[],'template')))&&($row['calendar']['type']??'')==='gap')$gaps[]=$date;
             check($date<today()&&!$row['conflict']&&!$row['pending']&&!$row['missing'],'الفترة لم تنته أو توجد حالات معلقة بتاريخ '.$date,409);
             $snapshot[$date]=$row;
         }

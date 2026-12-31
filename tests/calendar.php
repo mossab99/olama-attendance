@@ -47,6 +47,33 @@ if(in_array('--preview',$argv,true)){
     validate($body['settings']);
     echo json_encode(calendarPreview($body['settings'],$body['day'],$body['employee']));exit;
 }
+$direct=$c;
+$cal=&$direct['calendarRules'];
+$cal['rules']=[];
+$cal['types']=[['id'=>'school','name'=>'School']];
+foreach($cal['templates'] as &$t)$t+=['type'=>'school','from'=>'2027-01-01','to'=>'2027-01-31'];
+unset($t);
+$cal['groups'][0]['staff'][]='02';
+$cal['groups'][0]['template']='t';
+$cal['templates'][1]['to']='2027-01-10';
+$cal['individuals']=[['eid'=>'01','template'=>'s']];
+$cal['holidays']=[['name'=>'Holiday','from'=>'2027-01-06','to'=>'2027-01-06']];
+$meeting=['name'=>'Meeting','group'=>'g','from'=>'2027-01-30','to'=>'2027-01-30','start'=>'08:00','finish'=>'12:00'];
+$cal['duties']=[$meeting,['eid'=>'02','group'=>'','start'=>'09:00']+$meeting];
+validate($direct);
+check(count(schedule($direct,'01','2027-01-04'))===2,'individual override');
+check(count(schedule($direct,'02','2027-01-04'))===1,'peer inherits group');
+check(count(schedule($direct,'01','2027-01-11'))===1,'group resumes');
+check(!schedule($direct,'01','2027-01-06')&&!schedule($direct,'02','2027-01-06'),'employee holiday');
+check(!schedule($direct,'01','2027-01-23'),'ordinary Saturday off');
+check(calendarDate($direct,'01','2027-01-30')['shifts']===[['08:00','12:00','school']],'Saturday group duty');
+check(calendarDate($direct,'02','2027-01-30')['shifts'][0][0]==='09:00','individual duty');
+$cal['duties'][]=['from'=>'2027-01-06','to'=>'2027-01-07']+$meeting;
+check(calendarDate($direct,'01','2027-01-06')['name']==='Meeting','official holiday duty');
+check(calendarDate($direct,'01','2027-01-07')['name']==='Short','ordinary work preserved');
+$cal['duties'][]=$meeting;
+denied(fn()=>validate($direct));
+unset($cal);
 $month=calendarPreview($c,'2027-01-01','01');
 foreach([1=>'inactive',2=>'rest',3=>'holiday',4=>'work',31=>'inactive'] as $n=>$type)
     check($month['detail'][sprintf('2027-01-%02d',$n)]['type']===$type,$type);

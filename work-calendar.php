@@ -2,8 +2,7 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
-// Membership is materialized when HR accepts title matches, never read from a live
-// directory while resolving historical dates. Each rule overrides a whole day.
+require_once __DIR__.'/calendar-assignments.php';
 function guardCalendarGroups($previous,$next){
     $groups=$next['calendarRules']['groups']??[];
     check(is_array($groups),'تعريف المجموعات غير صالح');
@@ -18,7 +17,7 @@ function guardCalendarGroups($previous,$next){
     foreach($previous['calendarRules']['groups']??[] as $g){
         if(!empty($g['staff']))check(isset($ids[$g['id']]),'لا يمكن حذف مجموعة مرتبطة بموظفين. احفظ فك الربط أولاً.',409);
     }
-    foreach($next['calendarRules']['rules']??[] as $rule){
+    foreach(array_merge($next['calendarRules']['rules']??[],$next['calendarRules']['duties']??[]) as $rule){
         if(!empty($rule['group']))check(isset($ids[$rule['group']]),'المجموعة مرتبطة بتكليف');
     }
 }
@@ -27,7 +26,7 @@ function validatedCalendarPlans($c){
     $cal=$c['calendarRules']??[];
     check(is_array($cal));
     $groups=$templates=$periods=[];
-    foreach(['groups','templates','rules','service'] as $list)
+    foreach(['groups','templates','rules','service','types','individuals','holidays','duties'] as $list)
         check(is_array($cal[$list]??[])&&count($cal[$list]??[])<=3000);
     foreach($cal['service']??[] as $s){
         $id=$s['eid'];
@@ -76,6 +75,7 @@ function validatedCalendarPlans($c){
         check($kind==='holiday'||$template,'اختر نموذج الدوام');
         check(dateOK($r['from'])<=dateOK($r['to']),'راجع تواريخ التكليف');
     }
+    validateCalendarAssignments($cal,$templates,$groups);
     return calendarPlansForRead($c);
 }
 
@@ -92,13 +92,22 @@ function calendarPlansForRead($c){
     // Published versions are already validated. Historical members may have left.
     $cal=$c['calendarRules']??[];
     $groups=array_column($cal['groups']??[],'staff','id');
-    $templates=array_column($cal['templates']??[],'week','id');
     $plans=[];
-    foreach($cal['rules']??[] as $r)foreach(range(0,6) as $day){
-        $plans[]=['days'=>[$day],'staff'=>$groups[$r['group']],
-            'shifts'=>$r['kind']==='holiday'?[]:$templates[$r['template']][$day]]+
-            array_intersect_key($r,array_flip(['from','to','name','priority','kind']));
+    $definitions=array_column($cal['templates']??[],null,'id');
+    foreach($cal['rules']??[] as $r){
+        $definition=$definitions[$r['template']??'']??[];
+        if($r['kind']!=='holiday'&&isset($definition['from'],$definition['to'])){
+            $r['from']=max($r['from'],$definition['from']);
+            $r['to']=min($r['to'],$definition['to']);
+            if($r['from']>$r['to'])continue;
+        }
+        foreach(range(0,6) as $day){
+            $plans[]=['days'=>[$day],'staff'=>$groups[$r['group']],
+                'shifts'=>$r['kind']==='holiday'?[]:$definition['week'][$day]]+
+                array_intersect_key($r,array_flip(['from','to','name','priority','kind']));
+        }
     }
+    foreach(assignmentPlans($cal,$groups) as $plan)$plans[]=$plan;
     return $plans;
 }
 
@@ -114,11 +123,21 @@ function calendarDate($c,$e,$d,$idx=null){
         if($s['from']<=$d&&(!$s['to']||$s['to']>=$d)){$service=false;break;}
     }
     if($service)return ['type'=>'inactive','name'=>'','shifts'=>[]];
-    $best=null;
+    $best=$duty=null;
     foreach($idx['plans'][$e][date('w',strtotime($d))]??[] as $plan){
         if($d<$plan['from']||$d>$plan['to'])continue;
+        if(($plan['kind']??'')==='duty'){
+            if(!$duty||$duty['priority']<$plan['priority'])$duty=$plan;
+            continue;
+        }
         if(!$best||($best['priority']??0)<($plan['priority']??0))$best=$plan;
     }
+    foreach($c['calendarRules']['holidays']??[] as $holiday){
+        if($holiday['from']<=$d&&$d<=$holiday['to']){
+            $best=['name'=>$holiday['name'],'kind'=>'holiday','shifts'=>[]];break;
+        }
+    }
+    if($duty&&$best&&!$best['shifts'])$best=$duty;
     if(!$best)return ['type'=>'gap','name'=>'','shifts'=>[]];
     $type=$best['shifts']?'work':(($best['kind']??'holiday')==='holiday'?'holiday':'rest');
     return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']];
@@ -145,7 +164,6 @@ function calendarStaff($people){
     $byId=array_column($records,null,'employee_id');
     foreach($people as &$person){
         $record=$byId[$person['eid']]??[];
-        $person['job']=$record['job_title']??'';
         $person['appointed']=$record['appointment_date']??'';
     }
     return $people;

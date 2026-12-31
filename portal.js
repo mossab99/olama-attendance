@@ -657,6 +657,11 @@ window.addEventListener('beforeprint',()=>renderList(true));
 window.addEventListener('afterprint',()=>renderList());
 let model, panel=0, selectedPlan=0, scopeUser='', balanceUser='';
 let calendarEditor;
+function calendarLinks(c){
+ const cal=c.calendarRules;
+ if(!cal)return 0;
+ return cal.rules.length+cal.groups.filter(g=>g.template).length+cal.individuals.length+cal.holidays.length+cal.duties.length;
+}
 const sections=['الموقع والتسجيل','الجداول والعطل','سياسات الدوام','التجربة المحدودة','صلاحيات المتابعة','أرصدة الإجازات','التقرير الصباحي','تقويم الموظفين','المراجعة والنشر'];
 const modes={off:'غير مفعّل',pilot:'تجربة محدودة',active:'تفعيل عام',suspended:'إيقاف مؤقت'};
 function newPlan(){
@@ -742,7 +747,7 @@ function fields(){
  case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في إدارة المستخدمين.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return policyEditor(c);
  case 6:return recipientPanel();
- case 8:return button('تقويم الموظفين وفحص التغطية','panel',7)+'<p>تكليفات التقويم والعطل · '+(c.calendarRules?.rules.length||0)+'</p>'+recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
+ case 8:return button('تقويم الموظفين وفحص التغطية','panel',7)+'<p>تكليفات التقويم والعطل · '+calendarLinks(c)+'</p>'+recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
 function collect(){
@@ -785,7 +790,7 @@ function validateModel(){
     selectedPlan=i;return [1,'أكمل اسم الجدول والتواريخ والأيام والموظفين وتحقق من الفترات'];
   }
  }
- if(!c.calendarRules?.rules.length&&c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
+ if(!calendarLinks(c)&&c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
 }
 async function load(){
  refreshAt=Infinity;
@@ -1043,10 +1048,10 @@ root.onclick=ev=>{
    const error=validateModel();
    if(error){panel=error[0];redraw();const msg=root.querySelector('#feedback');msg.textContent=error[1];msg.scrollIntoView({block:'center'});return;}
    let review='';
-   if(model.calendarRules?.rules.length||model.calendarRules?.service.length){
+   if(calendarLinks(model)||model.calendarRules?.service.length){
      const preview=await calendarEditor.check(state.today.slice(0,7));
      const gaps=preview.rows.filter(r=>r.gaps.some(d=>d>=state.today));
-     review='<p>تكليفات التقويم · '+model.calendarRules.rules.length+' · موظفون بلا تغطية من اليوم حتى نهاية الشهر · '+gaps.length+'</p>';
+     review='<p>تكليفات التقويم · '+calendarLinks(model)+' · موظفون بلا تغطية من اليوم حتى نهاية الشهر · '+gaps.length+'</p>';
      if(gaps.length)review+='<p role="alert">راجع تقويم الموظفين. تتطلب الأيام بلا جدول مراجعة عند تجهيز الشهر عند تطبيق التكليفات.</p>';
    }
    return sheet('تأكيد النشر · '+modes[model.mode],review+'<p>الجداول المباشرة · '+model.plans.length+'</p>',data=>api('publish',{version:settings.version,revision:settings.revision||0,settings:model,...data}));
@@ -1108,6 +1113,7 @@ root.onchange=ev=>{
    issueVersion=t.value;issueFilter='all';sheetPage=0;
    root.querySelector('.body').innerHTML=monitor();renderList();return;
  }
+ if(page==='settings'&&panel===7&&t.name.startsWith('cal-off')){collect();redraw();return;}
  if(page==='settings'&&panel===7&&t.name==='cal-index'){
    collect();calendarEditor.act('index',t.value);redraw();return;
  }
