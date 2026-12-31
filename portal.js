@@ -54,7 +54,9 @@ function tick(){
  });
  if(now>=refreshAt)refreshHome();
 }
+const dayTypes={inactive:'خارج الخدمة',gap:'بلا جدول',holiday:'عطلة رسمية',rest:'راحة أسبوعية',duty:'مهمة رسمية',present:'حاضر',incomplete:'تسجيل غير مكتمل',away:'في مغادرة',working:'على رأس العمل',awaiting:'بانتظار الحضور',scheduled:'مجدول',leave:'إجازة',conflict:'تعارض'};
 function status(r,now=state.now){
+ if(r.status&&dayTypes[r.status])return dayTypes[r.status]+(r.status==='holiday'?' · '+esc(r.calendar.name):'');
  if(r.conflict)return 'تعارض يتطلب مراجعة';
  if(r.leave)return 'إجازة معتمدة';
  if(!r.slots.length)return 'لا يوجد دوام';
@@ -418,12 +420,14 @@ function flags(r){
  const due=r.leave?[]:r.slots.filter(s=>(s.authorizedStart||s.start)<=report.cutoff);
  const missing=due.some(s=>!s.in);
  const exit=r.slots.some(s=>s.in&&!s.out&&(s.authorizedFinish||s.finish)<report.cutoff);
- return {attention:missing||exit||r.conflict||r.pending>0,exit,present:!!due[0]?.in&&due[0].in<=report.cutoff,missing,late:r.beyond>0,leave:r.leave,
+ return {attention:r.status==='gap'||missing||exit||r.conflict||r.pending>0,exit,present:!!due[0]?.in&&due[0].in<=report.cutoff,missing,late:r.beyond>0,leave:r.leave,
  open:r.slots.some(s=>s.in&&!s.out),pending:r.pending>0,conflict:r.conflict,extra:r.extra>0,none:!r.slots.length&&!r.leave};
 }
 function dayLabel(r){
  const f=flags(r);
  if(f.conflict)return ['red','تعارض'];
+ if(r.status==='duty'||r.status==='away')return ['purple',dayTypes[r.status]];
+ if(f.none&&r.status)return [r.status==='gap'?'amber':'',dayTypes[r.status]];
  if(f.leave)return ['purple','إجازة'];
  if(f.none)return ['','بلا جدول'];
  if(f.missing)return ['red','دخول غير مسجّل'];
@@ -597,7 +601,7 @@ function staffTable(items){
  const s=r.slots.find(s=>!s.in&&(s.authorizedStart||s.start)<=report.cutoff)||r.slots.find(s=>s.in&&!s.out)||r.slots.find(s=>!s.in)||r.slots[r.slots.length-1];
  cells=`<td class="shift"><bdi>${s?time(s.authorizedStart||s.start)+' – '+time(s.authorizedFinish||s.finish):'—'}</bdi>${r.slots.length>1?' ('+r.slots.length+')':''}</td>
  <td class="punch" data-title="${tr('دخول','Clock in')}">${time(s?.in)}</td><td class="punch" data-title="${tr('خروج','Clock out')}">${time(s?.out)}</td>
- <td class="condition"><span class="pill ${color}">${esc(ui(label))}</span>${flag?'<small class="oa-review">'+flag+'</small>':''}</td>`;
+ <td class="condition"><span class="pill ${color}">${esc(ui(label))}</span>${r.calendar?.name?'<small>'+esc(r.calendar.name)+'</small>':''}${(r.flags||[]).map(k=>'<small>'+({late:'متأخر',early:'خروج مبكر',pending:'قيد المراجعة',partial:'إجازة جزئية',permission:'إذن'}[k]||'')+'</small>').join('')}${flag?'<small class="oa-review">'+flag+'</small>':''}</td>`;
  }else if(has('final_reports'))cells=['worked','deficit','approved'].map((k,i)=>'<td class="punch" data-title="'+esc(ui(headers[i+1]))+'">'+(t?dur(t[k]):'—')+'</td>').join('');
  return `<tr><th scope="row">${esc(u.name)} <small dir="ltr">#${esc(u.eid)}</small></th>${cells}<td class="more">${button('تفاصيل<span class="sr"> '+esc(u.name)+'</span>','staffInfo',u.eid)}</td></tr>`;
  }).join('')}</tbody></table>`;
@@ -652,7 +656,8 @@ function staffInfo(id){
 window.addEventListener('beforeprint',()=>renderList(true));
 window.addEventListener('afterprint',()=>renderList());
 let model, panel=0, selectedPlan=0, scopeUser='', balanceUser='';
-const sections=['الموقع والتسجيل','الجداول والعطل','سياسات الدوام','التجربة المحدودة','صلاحيات المتابعة','أرصدة الإجازات','التقرير الصباحي','المراجعة والنشر'];
+let calendarEditor;
+const sections=['الموقع والتسجيل','الجداول والعطل','سياسات الدوام','التجربة المحدودة','صلاحيات المتابعة','أرصدة الإجازات','التقرير الصباحي','تقويم الموظفين','المراجعة والنشر'];
 const modes={off:'غير مفعّل',pilot:'تجربة محدودة',active:'تفعيل عام',suspended:'إيقاف مؤقت'};
 function newPlan(){
  const year=settings.calendar.find(y=>y.start<=state.today&&y.end>=state.today);
@@ -666,7 +671,7 @@ function initModel(){
  for(const k of ['sites','scope','balances'])model[k]={...model[k]};
  if(model.clockTolerance==null)model.clockTolerance=120;
  model.sites.school={radius:100,accuracy:35,...model.sites.school,...settings.campus};
- if(!model.plans.length)model.plans.push(newPlan());
+ calendarEditor=window.OlamaCalendar?.({esc,button,selectField,api,settings,today:state.today,staff:settings.staff,model});
  model.plans.forEach((p,i)=>p.name=p.name??tr('جدول ','Schedule ')+(i+1));selectedPlan=0;scopeUser=String(settings.staff[0]?.uid||'');balanceUser=settings.staff[0]?.eid||'';
 }
 function selectField(label,name,options,value){
@@ -726,7 +731,9 @@ function fields(){
  selectField(tr('التسامح مع اختلاف توقيت الجهاز','Device clock tolerance'),'clockTolerance',
    [[30,tr('صارم · 30 ثانية','Strict · 30 seconds')],[60,tr('متوازن · 60 ثانية','Balanced · 60 seconds')],[120,tr('مرن · 120 ثانية (الافتراضي)','Flexible · 120 seconds (default)')]],c.clockTolerance)+
  '<p>'+tr('ينطبق على فرق الساعة فقط. يجب أن تكون قراءة الموقع خلال آخر 30 ثانية. يُعتمد وقت الخادم لتسجيل الدوام.','Only the clock difference is compensated. Location must be at most 30 seconds old. Attendance uses server time.')+'</p>';
- case 1:return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length>1?button('حذف الجدول','removePlan'):'')+
+ case 7:return calendarEditor.render();
+ case 1:if(!p)return button('تقويم الموظفين والنماذج','panel',7)+button('＋ جدول مباشر','addPlan')+button('＋ عطلة','holiday');
+ return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length?button('حذف الجدول','removePlan'):'')+
  '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||tr('جدول ','Schedule ')+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
  '<div class="days">'+['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'].map((n,i)=>'<label><input type="checkbox" name="weekday" value="'+i+'" '+(p.days.includes(i)?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
  (p.shifts.length?p.shifts.map(([a,b],i)=>'<div class="pair">'+input('بداية الفترة '+(i+1),'start','time',a)+input('النهاية','finish','time',b)+'</div>').join(''):'<p>عطلة بلا فترات عمل</p>')+button('إضافة فترة','addShift')+(p.shifts.length?button('حذف آخر فترة','removeShift'):'')+'<h3>الموظفون المشمولون</h3>'+people(p.staff);
@@ -735,7 +742,7 @@ function fields(){
  case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في إدارة المستخدمين.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return policyEditor(c);
  case 6:return recipientPanel();
- case 7:return recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
+ case 8:return button('تقويم الموظفين وفحص التغطية','panel',7)+'<p>تكليفات التقويم والعطل · '+(c.calendarRules?.rules.length||0)+'</p>'+recipientReview()+'<h3>'+modes[c.mode]+'</h3><p>'+tr('نطاق المدرسة ','School radius ')+esc(site.radius)+tr(' م · الدقة ',' m · Accuracy ')+esc(site.accuracy)+tr(' م · فرق الساعة ±',' m · Clock tolerance ±')+esc(c.clockTolerance)+tr(' ث · المشاركون في التجربة ',' s · Pilot participants ')+c.pilot.length+'</p>'+c.plans.map(x=>card('<b>'+esc(x.name||tr('جدول','Schedule'))+' · '+x.staff.length+tr(' موظف',' staff')+'</b><p>'+esc(x.from)+' — '+esc(x.to)+'</p><bdi>'+esc(x.shifts.map(a=>a.slice(0,2).join(' – ')).join(' / ')||'عطلة')+'</bdi>')).join('')+'<p>تسري التغييرات فور النشر. راجع الجداول قبل التفعيل.</p>'+button('نشر الإعدادات','publish','','save');
  }
 }
 function collect(){
@@ -743,7 +750,8 @@ function collect(){
  const data=new FormData(f),c=model,p=c.plans[selectedPlan];
  const number=k=>data.get(k)===''?null:Number(data.get(k));
  if(panel===0){c.mode=data.get('mode');c.clockTolerance=number('clockTolerance');for(const k of ['radius','accuracy'])c.sites.school[k]=number(k);}
- if(panel===1)Object.assign(p,{name:data.get('title'),priority:number('priority'),from:data.get('from'),to:data.get('to'),days:data.getAll('weekday').map(Number),staff:data.getAll('member'),shifts:data.getAll('start').map((a,i)=>[a,data.getAll('finish')[i],p.shifts[i]?.[2]||'school'])});
+ if(panel===7)calendarEditor.collect(f);
+ if(panel===1&&p)Object.assign(p,{name:data.get('title'),priority:number('priority'),from:data.get('from'),to:data.get('to'),days:data.getAll('weekday').map(Number),staff:data.getAll('member'),shifts:data.getAll('start').map((a,i)=>[a,data.getAll('finish')[i],p.shifts[i]?.[2]||'school'])});
  if(panel===2)for(const k of ['late','early','window','validity'])c[k]=number(k);
  if(panel===2)c.permissions=Object.fromEntries(Object.keys(permissionFields).filter(k=>data.get(k)!=='').map(k=>[k,number(k)]));
  if(panel===6){
@@ -759,7 +767,7 @@ function collect(){
 function setup(){
  return '<div class="heading"><div><small>إدارة الدوام والإجازات</small><h2>إعدادات الدوام</h2></div><span class="badge">'+esc(ui(modes[settings.settings.mode]))+' · '+tr('الإصدار ','Version ')+esc(settings.version)+(settings.published?' · '+new Date(settings.published*1000).toLocaleDateString(dateLocale,{timeZone:'Asia/Amman'})+' · '+tr('حساب ','Account ')+esc(settings.author):'')+'</span></div>'+
  '<div class="workspace"><aside>'+sections.map((s,i)=>button((i+1)+'　'+s,'panel',i,i===panel?'selected':'')).join('')+'</aside><section>'+
- selectField('الانتقال إلى','jump',sections.map((s,i)=>[i,s]),panel)+'<progress max="8" value="'+(panel+1)+'"></progress><h2>'+sections[panel]+'</h2><form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة خاصة محفوظة · لم تُنشر بعد':'')+'</p><div class="line">'+button('حفظ مسودة','draft')+(panel<7?button('التالي ←','panel',panel+1,'save'):button('السابق','panel',6))+'</div></section></div>';
+ selectField('الانتقال إلى','jump',sections.map((s,i)=>[i,s]),panel)+'<progress max="9" value="'+(panel+1)+'"></progress><h2>'+sections[panel]+'</h2><form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة خاصة محفوظة · لم تُنشر بعد':'')+'</p><div class="line">'+button('حفظ مسودة','draft')+(panel<8?button('التالي ←','panel',panel+1,'save'):button('السابق','panel',7))+'</div></section></div>';
 }
 function redraw(){
  root.querySelector('.body').innerHTML=setup();
@@ -777,7 +785,7 @@ function validateModel(){
     selectedPlan=i;return [1,'أكمل اسم الجدول والتواريخ والأيام والموظفين وتحقق من الفترات'];
   }
  }
- if(c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
+ if(!c.calendarRules?.rules.length&&c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
 }
 async function load(){
  refreshAt=Infinity;
@@ -988,7 +996,12 @@ root.onclick=ev=>{
  case 'form':return request(value);
  case 'correct':return request('correction',e);
  case 'decision':case 'browser':return sheet(L(status),b.dataset.op==='browser'&&status==='approved'?'<p>'+requestNumber(ref)+'</p>'+input(tr('رمز المطابقة على الهاتف (6 أرقام)','Phone code (6 digits)'),'code','text','','inputmode="numeric" dir="ltr" autocomplete="off"'):value.endsWith('|range')?selectField('نطاق القرار','range',[['one','اليوم المحدد فقط'],['all','كل الأيام بنفس الحالة في الطلب']],'one'):'',data=>api(b.dataset.op==='browser'?'browser':'decide',{employee:e,ref,status,...data}));
- case 'period':return sheet(L(ref)+' · '+date.slice(0,7),'',data=>api('period',{employee:e,day:date,stage:ref,...data}));
+ case 'period':{
+   const payload={employee:e,day:date,stage:ref};
+   const gaps=ref==='prepare'?(await api('period',{...payload,preview:true})).gaps:[];
+   const warning=gaps.length?'<p>أيام بلا جدول لن تحسب كغياب</p><bdi>'+esc(gaps.join(', '))+'</bdi><label><input type="checkbox" required name="reviewedDates" value="'+esc(gaps.join(','))+'">راجعت التواريخ وأؤكد عدم وجود تكليف</label>':'';
+   return sheet(L(ref)+' · '+date.slice(0,7),warning,data=>api('period',{...payload,...data}));
+ }
  case 'refreshRecipients':collect();await refreshRecipients();redraw();return;
  case 'removeRecipients':{
    collect();
@@ -996,6 +1009,7 @@ root.onclick=ev=>{
    model.digest=model.digest.filter(id=>allowed.has(id));
    redraw();return;
  }
+ case 'cal':collect();await calendarEditor.act(e,ref);redraw();return;
  case 'panel':collect();panel=Number(value);redraw();return;
  case 'all':case 'none':
    root.querySelectorAll('.people label:not([hidden]) input').forEach(el=>el.checked=b.dataset.op==='all');return;
@@ -1028,7 +1042,14 @@ root.onclick=ev=>{
    }
    const error=validateModel();
    if(error){panel=error[0];redraw();const msg=root.querySelector('#feedback');msg.textContent=error[1];msg.scrollIntoView({block:'center'});return;}
-   return sheet('تأكيد النشر · '+modes[model.mode],'<p>سيتم تطبيق '+model.plans.length+' جدول فوراً.</p>',data=>api('publish',{version:settings.version,revision:settings.revision||0,settings:model,...data}));
+   let review='';
+   if(model.calendarRules?.rules.length||model.calendarRules?.service.length){
+     const preview=await calendarEditor.check(state.today.slice(0,7));
+     const gaps=preview.rows.filter(r=>r.gaps.some(d=>d>=state.today));
+     review='<p>تكليفات التقويم · '+model.calendarRules.rules.length+' · موظفون بلا تغطية من اليوم حتى نهاية الشهر · '+gaps.length+'</p>';
+     if(gaps.length)review+='<p role="alert">راجع تقويم الموظفين. تتطلب الأيام بلا جدول مراجعة عند تجهيز الشهر عند تطبيق التكليفات.</p>';
+   }
+   return sheet('تأكيد النشر · '+modes[model.mode],review+'<p>الجداول المباشرة · '+model.plans.length+'</p>',data=>api('publish',{version:settings.version,revision:settings.revision||0,settings:model,...data}));
  }
  case 'trip':case 'manual':return tripForm(value,b.dataset.op==='manual');
  case 'replace':case 'cancel':case 'cancelSeries':{
@@ -1087,6 +1108,13 @@ root.onchange=ev=>{
    issueVersion=t.value;issueFilter='all';sheetPage=0;
    root.querySelector('.body').innerHTML=monitor();renderList();return;
  }
+ if(page==='settings'&&panel===7&&t.name==='cal-job'){collect();redraw();return;}
+ if(page==='settings'&&panel===7&&t.name==='cal-index'){
+   collect();calendarEditor.act('index',t.value);redraw();return;
+ }
+ if(page==='settings'&&panel===7&&['cal-month','cal-employee'].includes(t.name)){
+   collect();calendarEditor.act('tab','preview');redraw();return;
+ }
  if(t.name==='reportType')filterReport();
  if(page==='settings'&&['plan','scopeUser','balanceUser','jump'].includes(t.name)){
   collect();
@@ -1098,6 +1126,7 @@ root.onchange=ev=>{
  }
  if(ev.target.id==='oadate'&&ev.target.value){date=ev.target.value;sheetPage=0;run(load);}};
 root.oninput=ev=>{
+ if(ev.target.id==='calSearch')root.querySelectorAll('.cal-members label').forEach(el=>el.hidden=!el.textContent.includes(ev.target.value));
  if(ev.target.id==='personSearch')root.querySelectorAll('.people label').forEach(el=>el.hidden=!el.textContent.includes(ev.target.value));
  if(ev.target.id==='oafilter')filterReport();};
 setInterval(tick,1000);

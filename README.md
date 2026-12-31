@@ -1,4 +1,4 @@
-# Olama Attendance 0.3.6
+# Olama Attendance 0.4.0
 
 The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
@@ -98,3 +98,13 @@ The published clockTolerance setting accepts integer seconds 30, 60 or 120. New 
 The phone sends its clock at begin and reports the receipt and verification times in milliseconds. The server anchors the initial sample to the attempt. A consistent round trip up to four seconds establishes a device-minus-server offset interval. Its midpoint must be within tolerance. The full possible age interval must fit the original window of 30 seconds old to 5 seconds ahead. Unstable or missing observations cannot extend the original raw freshness window. Device time is self-reported and cannot independently prove freshness. No client-provided tolerance or diagnostic offset can change the policy.
 
 The technical report displays the configured tolerance, applied offset and calculated age when available. The original GPS timestamp is never rewritten. Attendance uses the server attempt stamp and expires after 60 seconds as before.
+
+## Employee working calendar in 0.4.0
+
+The calendar is optional. Existing direct plans remain valid. Use Settings → تقويم الموظفين to define reusable weekly templates, groups, dated assignments, holidays and service windows. Preview any month before publishing. Group membership is saved explicitly after HR reviews job title suggestions. Appointment dates are suggestions. Service windows include both endpoints, support rehire and are unrestricted when absent. No employee or Oracle record is updated.
+
+- work-calendar.php validates calendar inputs, expands assignments into the existing plan format, indexes published versions and resolves the effective day. Every template covers seven days. An empty weekday is rest. A holiday is a separate dated rule with no shifts. Direct schedules and group assignments share priority ordering. Equal-priority overlaps are rejected.
+- day.php consumes the resolved shifts through the existing attendance calculation. attendance-status.php derives the daily classification and flags. Missing punches require review. No automatic absence or payroll deduction is generated.
+- calendar-editor.js and calendar-editor.css contain the settings editor. The POST calendarPreview endpoint requires the three configuration permissions and current publication and draft revisions. It previews a draft calendar, excluding leave and transport adjustments. Its employee list is the active linked directory.
+- reports.php preflights monthly preparation. For dates under published calendar assignments, a reviewer must confirm the exact list of uncovered dates with a reason before preparation. Existing attendance exceptions still block preparation. Historical snapshots retain their previous shape.
+- Run php tests/calendar.php and php tests/diagnostic-route.php to check scheduling, classification, coverage and route behavior. Keep runtime modules at the plugin root for the existing deployment workflow.

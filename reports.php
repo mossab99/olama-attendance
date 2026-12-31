@@ -14,12 +14,16 @@ function closePeriod($c,$e,$d,$p){
     check(in_array($old['stage']??'open',$transitions[$stage],true),'خطوة غير متاحة',409);
     $snapshot=$old['snapshot']??[];
     if($stage==='prepare'){
-        $snapshot=[];
+        $snapshot=[];$gaps=[];
         foreach(monthDays($d) as $date){
             $row=day($c,$e,$date);
+            $policy=workPolicy($c,$date);
+            if(!empty($policy['calendarRules']['rules'])&&($row['calendar']['type']??'')==='gap')$gaps[]=$date;
             check($date<today()&&!$row['conflict']&&!$row['pending']&&!$row['missing'],'الفترة لم تنته أو توجد حالات معلقة بتاريخ '.$date,409);
             $snapshot[$date]=$row;
         }
+        if(!empty($p['preview']))return compact('gaps');
+        if($gaps)check(($p['reviewedDates']??'')===implode(',',$gaps),'راجع التواريخ بلا جدول قبل التجهيز',409);
     }
     if($stage==='approve')independent($e,$old);
     return put('period',$e,substr($d,0,7).'-01',compact('stage','reason','snapshot')+['previous'=>$old['id']??0]);

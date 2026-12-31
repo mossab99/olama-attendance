@@ -54,3 +54,20 @@ if($error->data['status']!==403||count($wpdb->writes)!==1)throw new Exception('s
 $error=$routes['/diagnostic'](new TestRequest(['owner'=>1,'reason'=>'opened']));
 if($error->data['status']!==403||count($wpdb->writes)!==1)throw new Exception('cross-account diagnostic');
 echo "PASS self approval and cross-account reports denied\n";
+
+$actor=1;
+$before=$wpdb->calls;
+$preview=['version'=>0,'day'=>'2027-01-01','employee'=>'staff','settings'=>[
+    'mode'=>'off','plans'=>[],'balances'=>[],'scope'=>[],'pilot'=>[],'sites'=>[],
+    'validity'=>365,'early'=>10,'late'=>10,'window'=>90,
+    'calendarRules'=>[
+        'groups'=>[['id'=>'g','name'=>'Staff','staff'=>['staff']]],
+        'rules'=>[['kind'=>'holiday','group'=>'g','priority'=>100,'name'=>'Holiday','from'=>'2027-01-01','to'=>'2027-01-01']]
+    ]
+]];
+$result=$routes['/calendarPreview'](new TestRequest($preview));
+if($result instanceof WP_Error||$result['detail']['2027-01-01']['type']!=='holiday'||count($result['rows'][0]['gaps'])!==30||$before!==$wpdb->calls)throw new Exception('calendar preview must be read-only');
+$preview['version']=99;
+$error=$routes['/calendarPreview'](new TestRequest($preview));
+if(!($error instanceof WP_Error)||$error->data['status']!==409)throw new Exception('stale calendar');
+echo "PASS read-only calendar preview and stale version rejection\n";

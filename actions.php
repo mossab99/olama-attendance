@@ -286,13 +286,13 @@ function dispatch($op,$p){
     }
     if($op==='rounds')return transportMonth($c,$d);
     if($op==='trips')return transportCatalog($c,$d);
-    if(in_array($op,['settings','publish','draft'],true)){
+    if(in_array($op,['settings','publish','draft','calendarPreview'],true)){
         allow(can('configure')&&can('manage_sites')&&can('manage_schedules'));
         $live=last(rows('config'));
         $version=$live['id']??0;
         $draft=last(rows('draft','admin:'.$uid));
         if(($draft['base']??null)!=$version||!$draft)$draft=[];
-        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>settingsStaff(),
+        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>calendarStaff(settingsStaff()),
             'version'=>$version,'published'=>$live['stamp']??null,'author'=>$live['actor']??null,
             'draft'=>$draft['settings']??null,'revision'=>$draft['id']??0];
         check(($p['version']??null)==(last(rows('config'))['id']??0),'تغيّرت الإعدادات',409);
@@ -304,6 +304,10 @@ function dispatch($op,$p){
         $settings['clockTolerance']??=120;
         if(isset($settings['sites']['school'])){
             $settings['sites']['school']=CAMPUS+$settings['sites']['school'];
+        }
+        if($op==='calendarPreview'){
+            validate($settings);
+            return calendarPreview($settings,$d,$p['employee']??'');
         }
         if($op==='draft'){
             foreach(['plans','sites','pilot','balances','scope'] as $field)check(is_array($settings[$field]??null));
@@ -349,7 +353,7 @@ function dispatch($op,$p){
                 $slots[]=array_intersect_key($slot,array_flip(['in','out','finish']))+compact('times');
             }
             $offset=$zone->getOffset(new \DateTimeImmutable());
-            return $state+['day'=>compact('offset')+array_intersect_key($current,array_flip(['d','actions','conflict','leave','events','nextAction','durations','worked','missing']))+compact('slots')];
+            return $state+['day'=>compact('offset')+array_intersect_key($current,array_flip(['d','actions','conflict','leave','events','nextAction','calendar','status','flags','durations','worked','missing']))+compact('slots')];
         }
         $history=[];
         if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);

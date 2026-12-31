@@ -110,7 +110,8 @@ function leaveRange($c,$e,$d,$p){
     $batch=wp_generate_uuid4();$reason=note($p);
     $dates=[];$totals=[];$late=[];
     for($date=$d;$date<=$end;$date=date('Y-m-d',strtotime("$date +1 day"))){
-        $slots=schedule($c,$e,$date);
+        $slots=schedule($c,$e,$date,$calendar);
+        check($calendar['type']!=='inactive','تاريخ خارج فترة الخدمة · '.$date);
         if(!$slots&&!$rule['calendar'])continue;
         editable($e,$date);
         check($part==='full'||count($slots)===1,'نصف اليوم متاح لفترة واحدة');

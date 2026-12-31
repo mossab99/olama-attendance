@@ -519,7 +519,11 @@
          });
        }else if(!r.leave&&r.slots.length&&r.slots.every(function(s){return s.in&&s.out;})){
          if(r.missing)html+=tr('تسجيل غير مكتمل','Incomplete punches');
-       }else html+=r.leave?tr('إجازة','On leave'):tr('لا يوجد تسجيل متاح الآن','No punch available now');
+       }else if(r.status==='holiday')html+=tr('عطلة · ','Holiday · ')+esc(r.calendar.name);
+       else if(r.status==='rest')html+=tr('راحة أسبوعية','Weekly rest');
+       else if(r.status==='inactive')html+=tr('خارج فترة الخدمة','Outside employment period');
+       else if(r.status==='gap')html+=tr('لا يوجد جدول. راجع الإدارة.','No schedule. Contact HR.');
+       else html+=r.leave?tr('إجازة','On leave'):tr('لا يوجد تسجيل متاح الآن','No punch available now');
        html+='</section>';
        if(failure)html+='<section>'+(failure.denied?'<div class="oa-permission" role="status"></div>':'')+btn('correct',tr('طلب تصحيح','Request correction'))+'</section>';
        r.slots.forEach(function(s,i){

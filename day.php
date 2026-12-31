@@ -2,6 +2,9 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
+require_once __DIR__.'/work-calendar.php';
+require_once __DIR__.'/attendance-status.php';
+
 function at($day,$clock){
     check(is_string($clock)&&preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D',$clock));
     return (new \DateTimeImmutable("$day $clock",new \DateTimeZone('Asia/Amman')))->getTimestamp();
@@ -41,7 +44,7 @@ function validate($c){
     validateRecipients($c);
     foreach($c['permissions']??[] as $v)check(is_int($v)&&$v>=0&&$v<=44640,'تحقق من حدود المغادرات');
     $seen=[];
-    foreach($c['plans'] as $plan){
+    foreach(array_merge($c['plans'],validatedCalendarPlans($c)) as $plan){
         $from=dateOK($plan['from']);$to=dateOK($plan['to']);check($from<=$to);
         check(is_array($plan['days'])&&is_array($plan['shifts'])&&is_array($plan['staff']));
         $end=0;
@@ -64,15 +67,12 @@ function validate($c){
     if($c['mode']==='pilot')foreach($c['pilot'] as $id)check(isset($seen[$id]),'أضف كل مشارك في التجربة إلى جدول دوام');
     if(in_array($c['mode'],['pilot','active']))check($seen&&$c['sites']&&($c['mode']==='active'||$c['pilot']),'أكمل إعداد الموقع والجدول والتجربة');
 }
-function schedule($c,$e,$d){
+function schedule($c,$e,$d,&$calendar=null){
     $c=workPolicy($c,$d);
-    $best=null;
-    foreach($c['plans'] as $p){
-        if($d<$p['from']||$d>$p['to']||!in_array($e,$p['staff'],true)||!in_array((int)date('w',strtotime($d)),$p['days'],true))continue;
-        if(!$best||($best['priority']??0)<($p['priority']??0))$best=$p;
-    }
+    $plan=calendarDate($c,$e,$d);
+    $calendar=['type'=>$plan['type'],'name'=>$plan['name']];
     $slots=[];
-    foreach($best['shifts']??[] as [$a,$b,$site]){
+    foreach($plan['shifts'] as [$a,$b,$site]){
         $start=at($d,$a);$end=at($d,$b);
         $finish=$end+($end<$start?86400:0);
         $slots[]=compact('start','finish','site')+['campusStart'=>$start,'campusEnd'=>$finish];
@@ -121,7 +121,7 @@ function day($c,$e,$d,?int $now=null){
     $state=period($e,$d);
     if(isset($state['snapshot'][$d])&&$state['stage']!=='reopen')return $state['snapshot'][$d];
     $c=workPolicy($c,$d);
-    $slots=schedule($c,$e,$d);
+    $slots=schedule($c,$e,$d,$calendar);
     $partial='';$leaveClass='';$coverage=false;$conflict=false;$leave=false;$pending=0;$events=[];$permissions=[];$approved=0;
     foreach(assignments($d) as $a){
         if($a['employee']!==$e)continue;
@@ -266,5 +266,6 @@ function day($c,$e,$d,?int $now=null){
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
-    return compact('durations','permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    $row=compact('calendar','durations','permissionStats','segments','stops','partial','leaveClass','running','d','slots','events','leave','pending','conflict','missing','actions','nextAction','missedAction','required','worked','credit','late','beyond','early','deficit','extra','approved');
+    return $row+classifyDay($row,$now);
 }

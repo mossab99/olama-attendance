@@ -1,0 +1,133 @@
+<?php
+namespace Olama\Attendance;
+defined('ABSPATH') || exit;
+
+// Membership is materialized when HR accepts title matches, never read from a live
+// directory while resolving historical dates. Each rule overrides a whole day.
+function validatedCalendarPlans($c){
+    $cal=$c['calendarRules']??[];
+    check(is_array($cal));
+    $groups=$templates=$periods=[];
+    foreach(['groups','templates','rules','service'] as $list)
+        check(is_array($cal[$list]??[])&&count($cal[$list]??[])<=3000);
+    foreach($cal['service']??[] as $s){
+        $id=$s['eid'];
+        check(is_string($id)&&isset(roster()[$id]),'اختر الموظف لفترة الخدمة');
+        $start=dateOK($s['from']);$end=dateOK($s['to']?:'9999-12-31');
+        check($start<=$end,'راجع فترة الخدمة');
+        foreach($periods[$id]??[] as [$a,$b])check($end<$a||$start>$b,'تداخل فترات الخدمة');
+        $periods[$id][]=[$start,$end];
+    }
+    foreach(['groups','templates'] as $list)foreach($cal[$list]??[] as $item){
+        $id=$item['id'];
+        check(is_string($id)&&preg_match('/^[a-z0-9_-]{1,60}$/iD',$id)&&is_string($item['name'])&&trim($item['name'])!=='','أكمل أسماء المجموعات والنماذج');
+        if($list==='groups'){
+            check(!isset($groups[$id])&&is_array($item['staff'])&&$item['staff'],'مجموعة مكررة أو فارغة');
+            foreach($item['staff'] as $eid)check(is_string($eid)&&isset(roster()[$eid]),'راجع أعضاء المجموعة');
+            $groups[$id]=$item['staff'];
+        }else{
+            check(!isset($templates[$id])&&is_array($item['week'])&&array_keys($item['week'])===range(0,6),'راجع أيام النموذج');
+            $working=false;
+            foreach($item['week'] as $weekday=>$shifts){
+                check(is_array($shifts));
+                $end=0;
+                foreach($shifts as $shift){
+                    check(is_array($shift)&&count($shift)===3&&isset($c['sites'][$shift[2]]),'موقع غير معروف');
+                    $working=true;
+                    $a=at('2026-01-01',$shift[0]);$b=at('2026-01-01',$shift[1]);
+                    if($b<$a){
+                        $tomorrow=$item['week'][($weekday+1)%7];
+                        check(!$tomorrow||$shift[1]<=$tomorrow[0][0],'تداخل دوام ليلي مع اليوم التالي');
+                    }
+                    check($a>=$end&&$a!==$b,'تداخل فترات النموذج');
+                    $end=$b+($b<$a?86400:0);
+                }
+            }
+            check($working,'أضف فترة عمل واحدة للنموذج على الأقل');
+            $templates[$id]=$item;
+        }
+    }
+    foreach($cal['rules']??[] as $r){
+        $kind=$r['kind'];
+        check(in_array($kind,['weekly','season','holiday','exception'],true)&&is_string($r['name'])&&trim($r['name'])!=='','أدخل اسم التكليف أو العطلة');
+        check(is_int($r['priority'])&&abs($r['priority'])<=9999,'راجع الأولوية');
+        $staff=$groups[$r['group']]??null;
+        check($staff,'مجموعة غير موجودة');
+        $template=$templates[$r['template']??'']??null;
+        check($kind==='holiday'||$template,'اختر نموذج الدوام');
+        check(dateOK($r['from'])<=dateOK($r['to']),'راجع تواريخ التكليف');
+    }
+    return calendarPlansForRead($c);
+}
+
+function calendarIndex($c){
+    $idx=['service'=>[],'plans'=>[]];
+    foreach($c['calendarRules']['service']??[] as $period)$idx['service'][$period['eid']][]=$period;
+    foreach(array_merge($c['plans']??[],calendarPlansForRead($c)) as $plan){
+        foreach($plan['staff'] as $eid)foreach($plan['days'] as $dow)$idx['plans'][$eid][$dow][]=$plan;
+    }
+    return $idx;
+}
+
+function calendarPlansForRead($c){
+    // Published versions are already validated. Historical members may have left.
+    $cal=$c['calendarRules']??[];
+    $groups=array_column($cal['groups']??[],'staff','id');
+    $templates=array_column($cal['templates']??[],'week','id');
+    $plans=[];
+    foreach($cal['rules']??[] as $r)foreach(range(0,6) as $day){
+        $plans[]=['days'=>[$day],'staff'=>$groups[$r['group']],
+            'shifts'=>$r['kind']==='holiday'?[]:$templates[$r['template']][$day]]+
+            array_intersect_key($r,array_flip(['from','to','name','priority','kind']));
+    }
+    return $plans;
+}
+
+function calendarDate($c,$e,$d,$idx=null){
+    static $published=[];
+    if($idx===null){
+        if(isset($c['_version'],$c['_published']))$idx=$published[$c['_version']]??=calendarIndex($c);
+        else $idx=calendarIndex($c);
+    }
+    $service=false;
+    foreach($idx['service'][$e]??[] as $s){
+        $service=true;
+        if($s['from']<=$d&&(!$s['to']||$s['to']>=$d)){$service=false;break;}
+    }
+    if($service)return ['type'=>'inactive','name'=>'','shifts'=>[]];
+    $best=null;
+    foreach($idx['plans'][$e][date('w',strtotime($d))]??[] as $plan){
+        if($d<$plan['from']||$d>$plan['to'])continue;
+        if(!$best||($best['priority']??0)<($plan['priority']??0))$best=$plan;
+    }
+    if(!$best)return ['type'=>'gap','name'=>'','shifts'=>[]];
+    $type=$best['shifts']?'work':(($best['kind']??'holiday')==='holiday'?'holiday':'rest');
+    return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']];
+}
+
+function calendarPreview($c,$d,$employee){
+    $idx=calendarIndex($c);$rows=[];$detail=[];$dates=monthDays($d);
+    foreach(roster() as $person){
+        $id=$person['eid'];$gaps=[];$work=0;
+        foreach($dates as $date){
+            $day=calendarDate($c,$id,$date,$idx);
+            if($day['type']==='gap')$gaps[]=$date;
+            if($day['type']==='work')$work++;
+            if($employee===$id)$detail[$date]=$day;
+        }
+        $rows[]=compact('id','work','gaps');
+    }
+    return compact('rows','detail');
+}
+
+function calendarStaff($people){
+    if(!function_exists('olama_core')||!method_exists(olama_core(),'employees')||!method_exists(olama_core()->employees(),'get_by_employee_ids'))return $people;
+    $records=olama_core()->employees()->get_by_employee_ids(array_column($people,'eid'));
+    $byId=array_column($records,null,'employee_id');
+    foreach($people as &$person){
+        $record=$byId[$person['eid']]??[];
+        $person['job']=$record['job_title']??'';
+        $person['appointed']=$record['appointment_date']??'';
+    }
+    return $people;
+}

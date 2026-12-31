@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.3.6
+ * Version: 0.4.0
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -56,7 +56,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.3.6',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.4.0',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
@@ -87,9 +87,16 @@ add_filter('olama_portal_tasks', static function($tasks, $user, $actions) {
 
 function render(){
     if(!ready()){echo '<p>يتطلب الدوام تفعيل Olama Employees و Core و Users و School.</p>';return;}
-    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),[], (string)filemtime(__DIR__.'/portal.css'));
+    $scripts=function_exists('olama_erp_enqueue_language') ? ['olama-erp-language'] : [];
+    $styles=[];
     if (function_exists('olama_erp_enqueue_language')) olama_erp_enqueue_language('attendance');
-    wp_enqueue_script('oa',plugins_url('phone.js',__FILE__),function_exists('olama_erp_enqueue_language') ? ['olama-erp-language'] : [], (string)filemtime(__DIR__.'/phone.js'),true);
+    if(is_admin()||can('configure')){
+        $styles[]='oa-calendar';$scripts[]='oa-calendar';
+        wp_enqueue_script('oa-calendar',plugins_url('calendar-editor.js',__FILE__),[],(string)filemtime(__DIR__.'/calendar-editor.js'),true);
+        wp_enqueue_style('oa-calendar',plugins_url('calendar-editor.css',__FILE__),[],(string)filemtime(__DIR__.'/calendar-editor.css'));
+    }
+    wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),$styles,(string)filemtime(__DIR__.'/portal.css'));
+    wp_enqueue_script('oa',plugins_url('phone.js',__FILE__),$scripts, (string)filemtime(__DIR__.'/phone.js'),true);
     wp_localize_script('oa','oaPortal',[
         'full'=>add_query_arg('ver',filemtime(__DIR__.'/portal.js'),plugins_url('portal.js',__FILE__)),
         'renew'=>admin_url('admin-ajax.php?action=rest-nonce'),
@@ -119,7 +126,7 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','trips','trip','period','export','evidence','adjust','milestone'] as $op){
+    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone'] as $op){
         $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',
@@ -131,16 +138,17 @@ add_action('rest_api_init',function(){
               try{
                   check(get_option('oa_schema')===SCHEMA_VERSION,'تعذر تهيئة قاعدة بيانات دوام الموظفين. راجع سجل أخطاء الخادم.',503);
                   check(ready(),'تعذر الوصول إلى دليل الموظفين',503);
-                  if(!$read){
+                  $write=!$read&&$op!=='calendarPreview';
+                  if($write){
                       check($wpdb->query('START TRANSACTION')!==false);
                       check($wpdb->get_var('SELECT id FROM '.table().' WHERE id=1 FOR UPDATE')==1,'خطأ في التخزين',503);
                   }
                   $result=dispatch($op,$read?$r->get_query_params():($r->get_json_params()?:[]));
-                  if(!$read) check($wpdb->query('COMMIT')!==false);
+                  if($write) check($wpdb->query('COMMIT')!==false);
                   if($op==='publish')syncDigest();
                   return rest_ensure_response($result);
               }catch(\Throwable $e){
-                  if(!$read&&$wpdb->query('ROLLBACK')!==false)recordRejected($e);
+                  if(!empty($write)&&$wpdb->query('ROLLBACK')!==false)recordRejected($e);
                   $known=$e instanceof Fault;
                   return new \WP_Error($known?'oa_'.substr(md5($e->getMessage()),0,8):'oa_error',$known?$e->getMessage():'تعذر تنفيذ العملية',['status'=>$known?$e->getCode():500,'recorded'=>$known&&$e->recorded]);
               }finally{
