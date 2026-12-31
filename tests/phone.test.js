@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const loader=require('node:fs').readFileSync(__dirname+'/../phone.js','utf8');
-const source=require('node:fs').readFileSync(__dirname+'/../portal.js','utf8');
+const source=['employee','portal'].map(file=>require('node:fs').readFileSync(__dirname+'/../'+file+'.js','utf8')).join('\n');
 
 async function simulate(device,geo,gps=true,day=null,attempt={},language="en"){
  const feedback={},noop=()=>{},root={setAttribute:noop,removeAttribute:noop,querySelector:selector=>selector==="#oa-punch-feedback"?feedback:null};

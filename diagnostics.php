@@ -2,7 +2,7 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
-const ATTENDANCE_RELEASE='0.4.0';
+const ATTENDANCE_RELEASE='0.6.0';
 const CLOCK_TOLERANCES=[30,60,120];
 function clockTolerance($policy){
     $seconds=$policy['clockTolerance']??120;
@@ -97,7 +97,7 @@ function phoneInfo($p){
     return $info;
 }
 function movementKey($key){
-    return is_string($key)&&preg_match('/^[0-9]{1,3}-(in|out|exit|return)$/D',$key)?$key:'';
+    return is_string($key)&&preg_match('/^[0-9]{1,3}-(in|out|(exit|return)[2-9]?)$/D',$key)?$key:'';
 }
 function rejectIssue($e,$reason,$message,$status=400,$details=[],$day=null){
     $error=new Fault($message,$status);

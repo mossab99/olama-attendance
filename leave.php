@@ -2,32 +2,38 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
+require_once __DIR__.'/leave-policy.php';
+
 function leavePolicy($c,$e,$k){
-    return ($c['leaveRules'][$e][$k]??[])+[
-        'monthly'=>0,'carryYear'=>(int)substr(today(),0,4),'carry'=>0,'expires'=>12,'limit'=>0,'retro'=>36600,'half'=>false,
-        'classification'=>'paid','recommend'=>false,'evidence'=>false,'calendar'=>false,
-        'eligible'=>'','until'=>'','sla'=>48,'retain'=>90,'delegate'=>0,'delegateEnd'=>''
-    ];
+    return entitlements($c,$e)[$k]??entitlements(['balances'=>[$e=>[$k=>0]]]+$c,$e)[$k];
 }
 function validateLeave($c){
     $current=config();
-    foreach($current['balances']??[] as $e=>$types){
-        if($types===($c['balances'][$e]??null)&&($current['leaveRules'][$e]??[])===($c['leaveRules'][$e]??[]))continue;
-        $years=[substr(today(),0,4)];
-        foreach(requests((string)$e) as $req){
+    validateLeaveSetup($c);
+    $people=array_unique(array_map('strval',array_merge(array_keys(roster()),array_keys($current['balances']??[]))));
+    $sameYear=leaveSetup($current)['year']===leaveSetup($c)['year'];
+    foreach($people as $e){
+        $next=entitlements($c,$e);
+        if($sameYear&&$next==entitlements($current,$e))continue;
+        $dates=[today()=>true];
+        $who=' · '.(roster()[$e]['name']??$e);
+        foreach(requests($e) as $req){
             if($req['type']!=='leave'||!in_array($req['status'],['pending','approved'],true))continue;
-            check(isset($c['balances'][$e][$req['category']]),'لا يمكن حذف فئة لها حركات معتمدة أو محجوزة');
-            $years[]=substr($req['day'],0,4);
+            check(isset($next[$req['category']]),'لا يمكن حذف فئة لها حركات معتمدة أو محجوزة'.$who);
+            if($req['day']>=today())$dates[$req['day']]=true;
         }
-        foreach(array_unique($years) as $year){
-            if($year<substr(today(),0,4))continue;
-            foreach(balance($c,(string)$e,$year) as $b)
-                check($b['classification']==='duty'||$b['available']>=0,'التعديل يتجاوز الرصيد المحجوز أو المستخدم');
+        $done=[];
+        foreach(array_keys($dates) as $date){
+            $p=leavePeriod($c,$date);
+            if(isset($done[$p['from']]))continue;
+            $done[$p['from']]=true;
+            foreach(balance($c,$e,$date) as $b)
+                check($b['classification']==='duty'||$b['open']||$b['over']==='unpaid'||$b['available']>=0,'التعديل يتجاوز الرصيد المحجوز أو المستخدم'.$who.' · '.$b['name']);
         }
     }
     foreach($c['balances']??[] as $e=>$types){
         foreach($types as $k=>$n){
-            $r=leavePolicy($c,$e,$k);
+            $r=leavePolicy($c,(string)$e,(string)$k);
             check(trim((string)$k)!==''&&strlen($k)<150,'تحقق من نوع الإجازة');
             foreach(['carry'=>366,'monthly'=>31,'limit'=>366,'expires'=>12,'retro'=>36600,'sla'=>8760,'retain'=>3650] as $field=>$max){
                 $v=$r[$field];
@@ -36,6 +42,7 @@ function validateLeave($c){
             }
             check(is_int($r['carryYear'])&&$r['carryYear']>=1900&&$r['carryYear']<=2200,'تحقق من سنة الترحيل');
             check($r['expires']&&$r['sla']&&$r['retain']&&in_array($r['classification'],['paid','unpaid','duty'],true));
+            check(is_bool($r['open'])&&in_array($r['over'],['block','unpaid'],true)&&in_array($r['grant'],['full','monthly'],true),'تحقق من حدود الرصيد');
             foreach(['eligible','until','delegateEnd'] as $key)if($r[$key]!=='')dateOK($r[$key]);
             check(!$r['eligible']||!$r['until']||$r['eligible']<=$r['until']);
             if($r['delegate'])check($r['delegateEnd']&&in_array((int)$r['delegate'],array_column(roster(),'uid'),true),'اختر مفوّضاً وتاريخ نهاية التفويض');
@@ -44,46 +51,16 @@ function validateLeave($c){
 }
 // All units are whole or half days. Reservations and decisions are projected
 // from immutable rows; the same decision cannot consume a balance twice.
-function balance($cfg,$e,$year){
-    $out=[];
-    if($year<substr(today(),0,4))$cfg=workPolicy($cfg,$year.'-12-31');
-    $month=$year<substr(today(),0,4)?12:($year>substr(today(),0,4)?0:(int)substr(today(),5,2));
-    foreach($cfg['balances'][$e]??[] as $type=>$n){
-        $r=leavePolicy($cfg,$e,$type);
-        if((int)$r['carryYear']!==(int)$year)$r['carry']=0;
-        $earned=0;
-        for($m=1;$m<=$month;$m++){
-            $first=sprintf('%04d-%02d-01',$year,$m);
-            if((!$r['eligible']||$first>=$r['eligible'])&&(!$r['until']||$first<=$r['until']))$earned+=$r['monthly'];
-        }
-        $out[$type]=['opening'=>$n,'earned'=>$earned,'carry'=>$r['carry'],'expired'=>0,'adjusted'=>0,
-            'available'=>0,'pending'=>0,'approved'=>0,'half'=>$r['half'],'classification'=>$r['classification'],'evidence'=>$r['evidence']];
-    }
-    $early=[];
-    foreach(rows('adjust',$e,"$year-01-01","$year-12-31") as $a){
-        if(isset($out[$a['category']]))$out[$a['category']]['adjusted']+=$a['amount'];
-    }
-    foreach(requests($e,"$year-01-01","$year-12-31") as $r){
-        if($r['type']!=='leave'||!in_array($r['status'],['pending','approved'],true))continue;
-        $k=$r['category'];
-        if(!isset($out[$k]))continue;
-        $qty=$r['units']??1;
-        $out[$k][$r['status']]+=$qty;
-        if((int)substr($r['day'],5,2)<=leavePolicy($cfg,$e,$k)['expires'])$early[$k]=($early[$k]??0)+$qty;
-    }
-    foreach($out as $k=>&$b){
-        $policy=leavePolicy($cfg,$e,$k);
-        if($month>$policy['expires'])$b['expired']=max(0,$b['carry']-($early[$k]??0));
-        $b['available']=$b['classification']==='duty'?0:$b['opening']+$b['earned']+$b['carry']+$b['adjusted']-$b['expired']-$b['pending']-$b['approved'];
-    }
-    return $out;
+function balance($cfg,$e,$date){
+    return leaveAccount($cfg,$e,$date)['balance'];
 }
 function adjustLeave($c,$e,$d,$p){
-    allow(can('leave')&&roster()[$e]['uid']!==get_current_user_id());
+    allow(can('leave')&&person($e)['uid']!==get_current_user_id());
     editable($e,$d);
     $reason=note($p);$amount=$p['amount']??0;$category=sanitize_text_field($p['category']??'');
-    $b=balance($c,$e,substr($d,0,4))[$category]??null;
-    check($b&&is_numeric($amount)&&abs($amount)<=366&&$amount!=0&&floor($amount*2)==$amount*2&&$amount+$b['available']>=0,'تحقق من قيمة التسوية');
+    $b=balance($c,$e,$d)[$category]??null;
+    check(!$b||(!$b['open']&&$b['classification']!=='duty'),'لا تلزم تسوية لرصيد مفتوح أو مهمة رسمية');
+    check($b&&is_numeric($amount)&&abs($amount)<=366&&$amount!=0&&floor($amount*2)==$amount*2&&($amount>0||$amount+$b['available']>=0),'تحقق من قيمة التسوية');
     $amount=(float)$amount;
     $overtime=(int)($p['overtime']??0);
     if($overtime){
@@ -98,8 +75,8 @@ function adjustLeave($c,$e,$d,$p){
 function leaveRange($c,$e,$d,$p){
     $end=dateOK($p['until']??$d);
     $category=sanitize_text_field($p['category']??'');
-    check(isset($c['balances'][$e][$category]),'نوع إجازة غير متاح');
-    $rule=leavePolicy($c,$e,$category);
+    $rule=entitlements($c,$e)[$category]??null;
+    check($rule,'نوع إجازة غير متاح');
     $part=$p['part']??'full';
     check($part==='full'||($rule['half']&&$d===$end&&in_array($part,['first','last'],true)),'نصف اليوم يتطلب يوماً واحداً وسياسة تسمح به');
     check($d<=$end&&strtotime($end)-strtotime($d)<366*86400);
@@ -108,7 +85,7 @@ function leaveRange($c,$e,$d,$p){
     check((!$rule['eligible']||$d>=$rule['eligible'])&&(!$rule['until']||$end<=$rule['until']),'خارج فترة الاستحقاق');
     $units=$part==='full'?1:0.5;
     $batch=wp_generate_uuid4();$reason=note($p);
-    $dates=[];$totals=[];$late=[];
+    $dates=[];$periods=[];
     for($date=$d;$date<=$end;$date=date('Y-m-d',strtotime("$date +1 day"))){
         $slots=schedule($c,$e,$date,$calendar);
         check($calendar['type']!=='inactive','تاريخ خارج فترة الخدمة · '.$date);
@@ -116,23 +93,35 @@ function leaveRange($c,$e,$d,$p){
         editable($e,$date);
         check($part==='full'||count($slots)===1,'نصف اليوم متاح لفترة واحدة');
         check(!rows('event',$e,$date,$date),'توجد حركة مسجلة بتاريخ '.$date,409);
-        $dates[]=$date;$year=substr($date,0,4);
-        $totals[$year]=($totals[$year]??0)+$units;
-        if((int)substr($date,5,2)>$rule['expires'])$late[$year]=($late[$year]??0)+$units;
+        $dates[]=$date;
+        $period=leavePeriod($c,$date);
+        $periods[$period['from']]??=$period+['dates'=>[]];
+        $periods[$period['from']]['dates'][]=$date;
     }
     check($dates,'لا توجد أيام عمل ضمن هذه الفترة');
     $existing=requests($e);
     foreach($existing as $r){
-        if(in_array($r['status'],['pending','approved'],true))check(!in_array($r['day'],$dates,true),'تداخل مع طلب بتاريخ '.$r['day'],409);
+        if($r['type']!=='objection'&&in_array($r['status'],['pending','approved'],true))check(!in_array($r['day'],$dates,true),'تداخل مع طلب بتاريخ '.$r['day'],409);
     }
-    foreach($totals as $year=>$sum){
-        $b=balance($c,$e,$year)[$category];
-        if($rule['classification']==='duty')continue;
-        $afterExpiry=0;
+    // Days beyond the balance are refused, or accepted as deducted days, by policy.
+    $over=[];
+    foreach($periods as $period){
+        if($rule['classification']==='duty'||$rule['open'])break;
+        $b=balance($c,$e,$period['from'])[$category];
+        $lastCarry=carryEnd($period,$rule['expires']);
+        $room=max(0,$b['available']);
+        $lateRoom=$b['opening']+$b['earned']+$b['adjusted'];
         foreach($existing as $r){
-            if(($r['category']??null)===$category&&substr($r['day'],0,4)==$year&&(int)substr($r['day'],5,2)>$rule['expires']&&in_array($r['status'],['approved','pending']))$afterExpiry+=$r['units']??1;
+            if($r['type']==='leave'&&$r['category']===$category&&$r['day']>$lastCarry&&$r['day']<=$period['to']&&in_array($r['status'],['approved','pending'],true))
+                $lateRoom-=($r['units']??1)-($r['over']??0);
         }
-        check($b['available']>=$sum&&$afterExpiry+($late[$year]??0)<=$b['opening']+$b['earned']+$b['adjusted'],'الرصيد المتاح غير كافٍ');
+        foreach($period['dates'] as $date){
+            $take=min($units,$room,$date>$lastCarry?max(0,$lateRoom):$units);
+            check($take>=$units||$rule['over']==='unpaid','الرصيد المتاح غير كافٍ');
+            $room-=$take;
+            if($date>$lastCarry)$lateRoom-=$take;
+            if($take<$units)$over[$date]=$units-$take;
+        }
     }
     if($rule['limit']){
         $occupied=array_fill_keys($dates,true);
@@ -149,12 +138,18 @@ function leaveRange($c,$e,$d,$p){
             check($length<=$rule['limit'],'تجاوز الحد المتتالي مع الطلبات السابقة');
         }
     }
+    if(!empty($p['preview'])){
+        $total=count($dates)*$units;
+        $unpaid=$rule['classification']==='unpaid'?$total:array_sum($over);
+        return ['dates'=>$dates,'total'=>$total,'unpaid'=>$unpaid,'paid'=>$total-$unpaid,
+            'classification'=>$rule['classification'],'name'=>$rule['name']];
+    }
     $evidence=saveEvidence($p['document']??'',$rule);
     $ids=[];
     foreach($dates as $date){
         $ids[]=put('request',$e,$date,compact('batch','category','part','units','reason','evidence')+[
             'type'=>'leave','from'=>$d,'until'=>$end,'classification'=>$rule['classification'],
-            'recommend'=>(bool)$rule['recommend'],'deadline'=>time()+$rule['sla']*3600
+            'over'=>$over[$date]??0,'categoryName'=>$rule['name'],'recommend'=>(bool)$rule['recommend'],'deadline'=>time()+$rule['sla']*3600
         ]);
     }
     return $ids;
@@ -195,12 +190,13 @@ function purgeEvidence(){
 }
 
 function ledger($c,$e,$d){
-    $year=substr($d,0,4);
-    $from=$year.'-01-01';$to=$year.'-12-31';
+    $account=leaveAccount($c,$e,$d);
+    ['from'=>$from,'to'=>$to]=$account['period'];
     $entries=[];
     foreach(requests($e,$from,$to) as $r){
         if($r['type']!=='leave')continue;
-        $base=['category'=>$r['category'],'units'=>$r['units']??1,'ref'=>$r['id'],'day'=>$r['day']];
+        $base=['category'=>$r['category'],'name'=>$account['balance'][$r['category']]['name']??$r['categoryName']??$r['category'],
+            'units'=>$r['units']??1,'over'=>$r['over']??0,'ref'=>$r['id'],'day'=>$r['day']];
         $entries[]=$base+['stamp'=>$r['stamp'],'operation'=>'reserved'];
         foreach($r['history']??[] as $h){
             $operation=match($h['status']){
@@ -209,7 +205,11 @@ function ledger($c,$e,$d){
             $entries[]=$base+['stamp'=>$h['stamp'],'operation'=>$operation];
         }
     }
-    foreach(rows('adjust',$e,$from,$to) as $r)$entries[]=['category'=>$r['category'],'units'=>$r['amount'],'ref'=>$r['id'],'day'=>$r['day'],'stamp'=>$r['stamp'],'operation'=>'adjusted'];
+    foreach(rows('adjust',$e,$from,$to) as $r)$entries[]=['category'=>$r['category'],'name'=>$account['balance'][$r['category']]['name']??$r['category'],'units'=>$r['amount'],'ref'=>$r['id'],'day'=>$r['day'],'stamp'=>$r['stamp'],'operation'=>'adjusted'];
+    foreach($account['converted'] as $day=>$x){
+        if($x['approved'])$entries[]=['category'=>$x['category'],'name'=>$x['name'],'units'=>$x['approved'],'over'=>$x['approvedOver'],
+            'ref'=>'','day'=>$day,'stamp'=>strtotime($day),'operation'=>'converted'];
+    }
     usort($entries,fn($a,$b)=>$b['stamp']<=>$a['stamp']);
-    return ['balance'=>balance($c,$e,$year),'entries'=>$entries];
+    return ['balance'=>$account['balance'],'period'=>$account['period'],'entries'=>$entries];
 }

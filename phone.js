@@ -400,14 +400,14 @@
    var r=view.day,a=r.actions[0],next=r.nextAction,step=a||next,slots=r.slots;
    var idx=step?Number(step.key.split('-')[0]):slots.length-1;
    if(!a)slots.forEach(function(slot,i){if(slot.in&&!slot.out)idx=i;});
-   var s=slots[idx]||{},events=r.events||{},away=events[idx+'-exit']&&!events[idx+'-return'];
+   var s=slots[idx]||{},events=r.events||{},since=s.awaySince||(events[idx+'-exit']&&!events[idx+'-return']?events[idx+'-exit']:null),away=!!since;
    var done=slots.length&&!r.missing&&slots.every(function(x){return x.in&&x.out;});
    var confirmed=s.in&&!s.out,waiting=!a&&next&&!confirmed;
    var tone=done?'done':away?'away':confirmed?'on':waiting?'wait':'ready';
    if(stageOnly)return ' oa-'+tone;
    var title=done?tr('اكتمل الدوام','Day complete'):away?tr('في مغادرة','On break'):confirmed?tr('على رأس العمل','On duty'):
      waiting?tr('يفتح التسجيل بعد','Punch opens in'):a?tr('جاهز للتسجيل','Ready to punch'):tr('سجل اليوم','Today');
-   var stamp=done?s.out:away?events[idx+'-exit']:confirmed?s.in:null;
+   var stamp=done?s.out:away?since:confirmed?s.in:null;
    var sub=done?tr('تم تسجيل انصرافك','Clocked out'):away?tr('تم تسجيل المغادرة','Exit recorded'):confirmed?tr('تم تسجيل حضورك','Clocked in'):'';
    var schedule=s.times?s.times.start+' – '+s.times.finish:s.start?format(s.authorizedStart||s.start)+' – '+format(s.authorizedFinish||s.finish):'';
    var value=stamp?format(stamp):waiting?duration(next.opens-view.now):format(view.now);
@@ -482,7 +482,7 @@
    var names={'in':tr('تسجيل الحضور','Clock in'),out:tr('تسجيل الانصراف','Clock out'),exit:tr('تسجيل المغادرة','Leave'), 'return':tr('تسجيل العودة','Return')};
    root.className='oa-basic';
    function label(a){
-     return a.gps?names[a.key.split('-')[1]]:a.key.split('-')[1]==='in'?tr('الصعود للحافلة','Board bus'):tr('الوصول للمنزل','Arrive home');
+     return a.gps?names[a.key.split('-')[1].replace(/\d$/,'')]:a.key.split('-')[1]==='in'?tr('الصعود للحافلة','Board bus'):tr('الوصول للمنزل','Arrive home');
    }
    function localTime(stamp){
      // Lite mode receives Amman wall-clock labels for recorded punches.
@@ -532,8 +532,10 @@
            html+='<div class="oa-stamp '+k+(s[k]?' recorded':'')+'">'+names[k]+'<bdi dir="ltr">'+esc(s.times[k]||'— : —')+'</bdi></div>';
          });
          html+='</div>';
-         var seconds=r.durations&&r.durations[i],away=r.events&&r.events[i+'-exit']&&!r.events[i+'-return'];
-         if(r.events&&r.events[i+'-exit'])html+='<p>'+names.exit+' '+localTime(r.events[i+'-exit'])+' · '+names['return']+' '+(localTime(r.events[i+'-return'])||'—')+'</p>';
+         var seconds=r.durations&&r.durations[i],away=s.awaySince||(r.events&&r.events[i+'-exit']&&!r.events[i+'-return']);
+         (s.breaks||[{exit:r.events&&r.events[i+'-exit'],'return':r.events&&r.events[i+'-return']}]).forEach(function(x){
+           if(x.exit)html+='<p>'+names.exit+' '+localTime(x.exit)+' · '+names['return']+' '+(localTime(x['return'])||'—')+'</p>';
+         });
          if(seconds!=null&&!r.conflict)html+='<div class="line oa-duration">'+tr('وقت العمل','Time worked')+'<bdi dir="ltr" '+(!s.out&&!away?'data-start="'+(state.now-seconds)+'"':'')+'>'+duration(seconds)+'</bdi></div>';
          html+='<p>'+tr('الدوام المقرر ','Scheduled ' )+'<bdi dir="ltr">'+esc(s.times.start)+' – '+esc(s.times.finish)+'</bdi></p></section>';
        });

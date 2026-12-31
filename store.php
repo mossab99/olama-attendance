@@ -72,6 +72,15 @@ function primeReport($d){
     if(can('manage_browsers'))foreach(rows('browser') as $r)$oaRead['browser'][$r['employee']][]=$r;
     $oaRead['ready']=true;
 }
+function primeDay($d){
+    global $oaRead;
+    $first=substr($d,0,7).'-01';
+    $periods=($oaRead['month']??null)===$first?($oaRead['period']??[]):null;
+    $oaRead=['month'=>$first,'period'=>$periods??[]];
+    foreach(rows(null,null,$d,$d) as $r)$oaRead['day'][$r['employee']][]=$r;
+    if($periods===null)foreach(rows('period',null,$first,$first) as $r)$oaRead['period'][$r['employee']][]=$r;
+    $oaRead['date']=$d;$oaRead['ready']=true;
+}
 function rows($kind=null,$employee=null,$from=null,$to=null,$id=null){
     global $wpdb;
     global $oaRead;
@@ -126,6 +135,46 @@ function roster(){
     }
     return $staff;
 }
+// Published settings may still name people who have left. They stay valid there, and
+// their closed and open months stay reportable.
+function configStaff(){
+    static $cache=[];
+    $c=config();$key=$c['_version']??0;
+    if(isset($cache[$key]))return $cache[$key];
+    $cal=$c['calendarRules']??[];
+    $lists=array_merge([$c['pilot']??[]],array_values($c['scope']??[]),array_column($c['plans']??[],'staff'),array_column($cal['groups']??[],'staff'),
+        [array_column($cal['service']??[],'eid'),array_column($cal['individuals']??[],'eid'),array_column($cal['duties']??[],'eid')]);
+    return $cache[$key]=array_fill_keys(array_filter(array_map('strval',array_merge(...$lists)),'strlen'),true);
+}
+function knownStaff($e){return isset(roster()[$e])||isset(configStaff()[$e]);}
+function formerStaff($ids){
+    $names=[];
+    if($ids&&function_exists('olama_core')&&method_exists(olama_core(),'employees')&&method_exists(olama_core()->employees(),'get_by_employee_ids'))
+        foreach(olama_core()->employees()->get_by_employee_ids($ids) as $r)
+            $names[(string)$r['employee_id']]=$r['employee_name']??$r['full_name']??$r['name_ar']??$r['name']??'';
+    $out=[];
+    foreach($ids as $e)$out[$e]=['uid'=>0,'eid'=>$e,'name'=>($names[$e]??'')?:'موظف سابق','former'=>true];
+    return $out;
+}
+// Without a recorded end of service, a former employee's obligation ends at the last punch.
+function lastPunch($e){
+    static $seen=[];
+    global $wpdb;
+    return $seen[$e]??=(string)$wpdb->get_var($wpdb->prepare('SELECT MAX(day) FROM '.table()." WHERE kind='event' AND employee=%s",$e));
+}
+function person($e){return roster()[$e]??formerStaff([(string)$e])[$e];}
+// Active staff plus anyone with activity in the range who is no longer active.
+function reportStaff($from,$to){
+    global $wpdb;
+    $ids=[];
+    $sql='SELECT DISTINCT employee FROM '.table()." WHERE kind IN ('event','request','period','verdict') AND day>=%s AND day<=%s";
+    foreach($wpdb->get_results($wpdb->prepare($sql,$from,$to),ARRAY_A)?:[] as $r){
+        $e=(string)$r['employee'];
+        if($e!==''&&!isset(roster()[$e]))$ids[]=$e;
+    }
+    check(!$wpdb->last_error,'تعذر قراءة السجلات',503);
+    return roster()+formerStaff($ids);
+}
 function can($cap){
     return current_user_can('manage_options')|| (actor()&&olama_users_can('olama_attendance_'.$cap));
 }
@@ -136,7 +185,7 @@ function config(){
     check(!$wpdb->last_error,'تعذر قراءة الإعدادات',503);
     if(!$id)return ['mode'=>'off','scope'=>[],'plans'=>[],'sites'=>[]];
     $record=last(rows('config',null,null,null,$id));
-    return ['_published'=>$record['day'],'_version'=>$record['id']]+$record['settings'];
+    return ['_published'=>$record['day'],'_version'=>$record['id']]+$record['settings']+['reviewStart'=>get_option('oa_review_start')?:today()];
 }
 // Use the latest publication on or before the workday. The first publication
 // also supplies the baseline for any explicitly backdated initial plans.
@@ -156,7 +205,7 @@ function scope($cfg,$e){
     return current_user_can('manage_options')||in_array($e,$cfg['scope'][get_current_user_id()]??[],true);
 }
 function independent($e,$row){
-    allow($row['actor']!=get_current_user_id()&&roster()[$e]['uid']!==get_current_user_id());
+    allow($row['actor']!=get_current_user_id()&&person($e)['uid']!==get_current_user_id());
 }
 function note($p){
     $s=sanitize_text_field($p['reason']??'');

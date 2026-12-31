@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Olama Attendance
  * Description: إدارة الدوام والإجازات
- * Version: 0.4.0
+ * Version: 0.6.0
  * Requires PHP: 8.2
  * Text Domain: olama-attendance
  * License: GPL-2.0-or-later
@@ -28,6 +28,7 @@ const CAPS = [
 register_activation_hook(__FILE__, __NAMESPACE__.'\install');
 register_activation_hook(__FILE__, __NAMESPACE__.'\syncDigest');
 add_action('init',function(){
+    if(!get_option('oa_review_start'))add_option('oa_review_start',today(),'','no');
     if(!wp_next_scheduled('oa_expire_evidence'))wp_schedule_event(time()+3600,'daily','oa_expire_evidence');
     if(get_option('oa_schema')!==SCHEMA_VERSION) install();
 });
@@ -56,7 +57,7 @@ add_filter('olama_dashboard_cards',function($cards){
 });
 add_action('admin_enqueue_scripts',function($hook){
     if($hook!=='toplevel_page_olama-dashboard'||!ready()||!actor()||!can('self'))return;
-    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.4.0',true);
+    wp_enqueue_script('oa-dashboard',plugins_url('dashboard.js',__FILE__),[],'0.6.0',true);
     wp_localize_script('oa-dashboard','oaDashboard',['url'=>home_url('/dawami/')]);
 });
 add_action('admin_menu',function(){
@@ -93,9 +94,15 @@ function render(){
     if(is_admin()||can('configure')){
         $styles[]='oa-calendar';$scripts[]='oa-calendar';
         wp_enqueue_script('oa-calendar',plugins_url('calendar-editor.js',__FILE__),[],(string)filemtime(__DIR__.'/calendar-editor.js'),true);
+        $scripts[]='oa-leave';
+        wp_enqueue_script('oa-leave',plugins_url('leave-editor.js',__FILE__),[],(string)filemtime(__DIR__.'/leave-editor.js'),true);
         wp_enqueue_style('oa-calendar',plugins_url('calendar-editor.css',__FILE__),[],(string)filemtime(__DIR__.'/calendar-editor.css'));
     }
     wp_enqueue_style('oa',plugins_url('portal.css',__FILE__),$styles,(string)filemtime(__DIR__.'/portal.css'));
+    foreach(['settings','monitor','employee'] as $module){
+        $scripts[]='oa-'.$module;
+        wp_enqueue_script('oa-'.$module,plugins_url($module.'.js',__FILE__),[],(string)filemtime(__DIR__.'/'.$module.'.js'),true);
+    }
     wp_enqueue_script('oa',plugins_url('phone.js',__FILE__),$scripts, (string)filemtime(__DIR__.'/phone.js'),true);
     wp_localize_script('oa','oaPortal',[
         'full'=>add_query_arg('ver',filemtime(__DIR__.'/portal.js'),plugins_url('portal.js',__FILE__)),
@@ -126,8 +133,8 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone'] as $op){
-        $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds'],true);
+    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone','leavePreview','leaveReport','verdict','exceptions','monthSummary','dayNotice'] as $op){
+        $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds','exceptions','monthSummary'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',
           'permission_callback'=>fn($r)=>is_user_logged_in() && wp_verify_nonce($r->get_header('X-WP-Nonce'),'wp_rest'),
@@ -138,7 +145,7 @@ add_action('rest_api_init',function(){
               try{
                   check(get_option('oa_schema')===SCHEMA_VERSION,'تعذر تهيئة قاعدة بيانات دوام الموظفين. راجع سجل أخطاء الخادم.',503);
                   check(ready(),'تعذر الوصول إلى دليل الموظفين',503);
-                  $write=!$read&&$op!=='calendarPreview';
+                  $write=!$read&&!in_array($op,['calendarPreview','leavePreview'],true);
                   if($write){
                       check($wpdb->query('START TRANSACTION')!==false);
                       check($wpdb->get_var('SELECT id FROM '.table().' WHERE id=1 FOR UPDATE')==1,'خطأ في التخزين',503);

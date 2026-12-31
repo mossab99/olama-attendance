@@ -1,4 +1,14 @@
-# Olama Attendance 0.4.0
+# Olama Attendance 0.6.0
+
+## Daily review and rollout
+
+- The first local WordPress initialization after upgrading stores the Amman date once in `oa_review_start`. Check the official start under Registration before allowing absence reviews. Publishing a new configuration preserves this value unless explicitly edited.
+- Today and Inbox group anomalies at 80% missing across at least 10 required employees. Day decisions require view and leave permissions, apply to scoped staff except the operator, and never edit prepared or locked months. A closure skips employees with recorded attendance or approved operational requests. An outage preserves the schedule for correction. A later cancellation restores the underlying rules.
+- Employee statements accept dated objections during open or reopened periods. Resolving an objection does not itself correct attendance. Corrections, leave and absence decisions keep their own review steps.
+- Bulk approval sends a separate transaction for each eligible request. A failed location check is evidence for human review only. No salary records, pay calculation or payslip features are included.
+- Local verification uses PHP CLI scripts under tests, Node test runner, and an isolated WordPress database named oatest for integration.php. Never point the integration suite at a working school database.
+- Before rollout back up the database and existing plugin. Verify group schedules, leave policy assignments and effective dates in a staging copy. For rollback pause recording, retain a copy of all new rows, revert the plugin through the existing deployment workflow and reconcile post-upgrade activity before resuming. Older versions do not understand all new records. Do not overwrite newer attendance with a pre-upgrade backup.
+
 
 The monitoring dashboard filters scoped staff by date, name, employee number and status. Attendance percentage uses the first due shift, excluding full-day leave. Missing entry covers any due shift. The attention filter counts each employee once for missing entries, overdue exits, assignment conflicts or pending requests. Printing and CSV export include all matching employees across pages.
 
@@ -108,3 +118,24 @@ The calendar is optional. Existing direct plans remain valid. Use Settings → �
 - calendar-editor.js and calendar-editor.css contain the settings editor. The POST calendarPreview endpoint requires the three configuration permissions and current publication and draft revisions. It previews a draft calendar, excluding leave and transport adjustments. Its employee list is the active linked directory.
 - reports.php preflights monthly preparation. For dates under published calendar assignments, a reviewer must confirm the exact list of uncovered dates with a reason before preparation. Existing attendance exceptions still block preparation. Historical snapshots retain their previous shape.
 - Run php tests/calendar.php and php tests/diagnostic-route.php to check scheduling, classification, coverage and route behavior. Keep runtime modules at the plugin root for the existing deployment workflow.
+
+## Leave and departure policies in 0.5.0
+
+Settings → الإجازات والمغادرات holds the leave year, leave types, departure types, group policies, employee exceptions and a draft balance preview. No database change is required. Configurations without a leave section keep the 0.4.0 behaviour.
+
+- leave-policy.php resolves rules in three layers per leave type: employee exception (balances and leaveRules), policy linked to the employee or group, then the type definition. A direct employee link wins over the group link. An employee in groups with different policies must have a direct link.
+- The leave year is calendar or academic. Academic starts come from Olama Core and run to the day before the next start. A missing later year is projected by one year. Changing a start date in Olama School moves the boundary for open balances.
+- A flexible policy grants a balance. A fixed policy grants the annual entitlement as seasonal holidays, so its annual balance must be zero. Seasonal holidays count ordinary working days only. Official holidays inside a season and rest days are not charged. Days without a schedule are reported separately.
+- Each entitlement is limited or open. Beyond a limited balance the request is refused, or accepted with the excess stored on the request as deducted units (over).
+- Holidays accept kind (official or season) and groups. An empty group list covers all staff. Holidays saved earlier stay official for all staff.
+- Departure limits resolve from the employee, the policy, then the general limits. The default is one departure per day. Additional departures in one shift use exit2/return2 and later numbers.
+- Conversion compares the total time or number of convertible departures in a day. Actual taps decide when both exist, otherwise the authorized time applies. The rule is stored on the request, so later policies do not rewrite it. A converted day charges a leave unit and its time away is not a deficit.
+- Leave and permission requests accept preview:true and store nothing. POST leavePreview reads a draft. POST leaveReport returns monthly quantities, using approved snapshots where available. No money is calculated and no payroll system is updated.
+- Run php tests/leave-policy.php. Partial-year proration and automatic carry-over are not calculated. Use an employee exception or an adjustment.
+
+## Decisions and former staff in 0.5.1
+
+- Past working days with no punch, request or correction are proposed as absences once recording is on. GET exceptions lists a month and POST verdict stores the decision. Undecided days never change pay. Later punches, corrections or approved leave replace an absence.
+- Authorized departure time converts as approved. Extra time without approval proposes a conversion and needs a decision, which applies only while the recorded facts stay the same. A month cannot be prepared with an open proposal.
+- A policy can raise the annual entitlement after a number of service years. It applies to the whole leave year from the anniversary. Service starts at the latest recorded service period, else the appointment date in Olama Core.
+- Reports, decisions and month closing include people with activity in the month who are no longer active. Without a recorded end of service, their obligation ends at their last punch. Published settings may keep naming them.

@@ -23,7 +23,7 @@ function validateCalendarAssignments($cal,$templates,$groups){
     $seen=[];
     foreach($cal['individuals']??[] as $row){
         $e=$row['eid'];
-        check(is_string($e)&&isset(roster()[$e])&&!isset($seen[$e]),'راجع نموذج الموظف');
+        check(is_string($e)&&knownStaff($e)&&!isset($seen[$e]),'راجع نموذج الموظف');
         $seen[$e]=true;
         check(isset($templates[$row['template']]['from']),'حدد صلاحية نموذج الموظف');
     }
@@ -31,10 +31,16 @@ function validateCalendarAssignments($cal,$templates,$groups){
     foreach(['holidays','duties'] as $key)foreach($cal[$key]??[] as $row){
         check(trim($row['name']??'')!==''&&dateOK($row['from'])<=dateOK($row['to']),'راجع الاسم وتواريخ العطلة أو التكليف');
         if($key==='holidays'){
-            foreach($ranges as [$a,$b])check($row['to']<$a||$row['from']>$b,'تداخل عطل الموظفين');
-            $ranges[]=[$row['from'],$row['to']];
+            $kind=$row['kind']??'official';$audience=$row['groups']??[];
+            check(in_array($kind,['official','season'],true)&&is_array($audience),'راجع نوع العطلة · '.$row['name']);
+            foreach($audience as $g)check(is_string($g)&&isset($groups[$g]),'مجموعة غير موجودة · '.$row['name']);
+            // An official holiday may fall inside a season. Two of the same kind may not
+            // cover the same people.
+            foreach($ranges as [$a,$b,$other,$list])
+                check($row['to']<$a||$row['from']>$b||$kind!==$other||($audience&&$list&&!array_intersect($audience,$list)),'تداخل عطل الموظفين');
+            $ranges[]=[$row['from'],$row['to'],$kind,$audience];
         }else{
-            check(!empty($row['eid'])?isset(roster()[$row['eid']])&&empty($row['group']):isset($groups[$row['group']??'']),'حدد موظفاً أو مجموعة للتكليف');
+            check(!empty($row['eid'])?knownStaff($row['eid'])&&empty($row['group']):isset($groups[$row['group']??'']),'حدد موظفاً أو مجموعة للتكليف');
             check(at($row['from'],$row['start'])!==at($row['from'],$row['finish']),'راجع ساعات التكليف');
         }
     }

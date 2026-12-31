@@ -20,6 +20,10 @@ function guardCalendarGroups($previous,$next){
     foreach(array_merge($next['calendarRules']['rules']??[],$next['calendarRules']['duties']??[]) as $rule){
         if(!empty($rule['group']))check(isset($ids[$rule['group']]),'المجموعة مرتبطة بتكليف');
     }
+    foreach($next['calendarRules']['holidays']??[] as $h)
+        foreach($h['groups']??[] as $g)check(is_string($g)&&isset($ids[$g]),'المجموعة مرتبطة بعطلة');
+    foreach($next['leave']['policies']??[] as $p)
+        foreach($p['groups']??[] as $g)check(is_string($g)&&isset($ids[$g]),'المجموعة مرتبطة بسياسة إجازات');
 }
 
 function validatedCalendarPlans($c){
@@ -30,7 +34,7 @@ function validatedCalendarPlans($c){
         check(is_array($cal[$list]??[])&&count($cal[$list]??[])<=3000);
     foreach($cal['service']??[] as $s){
         $id=$s['eid'];
-        check(is_string($id)&&isset(roster()[$id]),'اختر الموظف لفترة الخدمة');
+        check(is_string($id)&&knownStaff($id),'اختر الموظف لفترة الخدمة');
         $start=dateOK($s['from']);$end=dateOK($s['to']?:'9999-12-31');
         check($start<=$end,'راجع فترة الخدمة');
         foreach($periods[$id]??[] as [$a,$b])check($end<$a||$start>$b,'تداخل فترات الخدمة');
@@ -41,7 +45,7 @@ function validatedCalendarPlans($c){
         check(is_string($id)&&preg_match('/^[a-z0-9_-]{1,60}$/iD',$id)&&is_string($item['name'])&&trim($item['name'])!=='','أكمل أسماء المجموعات والنماذج');
         if($list==='groups'){
             check(!isset($groups[$id])&&is_array($item['staff']),'مجموعة مكررة أو غير صالحة');
-            foreach($item['staff'] as $eid)check(is_string($eid)&&isset(roster()[$eid]),'راجع أعضاء المجموعة');
+            foreach($item['staff'] as $eid)check(is_string($eid)&&knownStaff($eid),'راجع أعضاء المجموعة');
             $groups[$id]=$item['staff'];
         }else{
             check(!isset($templates[$id])&&is_array($item['week'])&&array_keys($item['week'])===range(0,6),'راجع أيام النموذج');
@@ -80,7 +84,8 @@ function validatedCalendarPlans($c){
 }
 
 function calendarIndex($c){
-    $idx=['service'=>[],'plans'=>[]];
+    $idx=['service'=>[],'plans'=>[],'groups'=>[]];
+    foreach($c['calendarRules']['groups']??[] as $g)foreach($g['staff'] as $eid)$idx['groups'][$eid][]=$g['id'];
     foreach($c['calendarRules']['service']??[] as $period)$idx['service'][$period['eid']][]=$period;
     foreach(array_merge($c['plans']??[],calendarPlansForRead($c)) as $plan){
         foreach($plan['staff'] as $eid)foreach($plan['days'] as $dow)$idx['plans'][$eid][$dow][]=$plan;
@@ -111,7 +116,8 @@ function calendarPlansForRead($c){
     return $plans;
 }
 
-function calendarDate($c,$e,$d,$idx=null){
+// $ordinary ignores seasonal holidays, to tell a working day from a rest day in a season.
+function calendarDate($c,$e,$d,$idx=null,$ordinary=false){
     static $published=[];
     if($idx===null){
         if(isset($c['_version'],$c['_published']))$idx=$published[$c['_version']]??=calendarIndex($c);
@@ -133,14 +139,18 @@ function calendarDate($c,$e,$d,$idx=null){
         if(!$best||($best['priority']??0)<($plan['priority']??0))$best=$plan;
     }
     foreach($c['calendarRules']['holidays']??[] as $holiday){
-        if($holiday['from']<=$d&&$d<=$holiday['to']){
-            $best=['name'=>$holiday['name'],'kind'=>'holiday','shifts'=>[]];break;
-        }
+        if($holiday['from']>$d||$d>$holiday['to'])continue;
+        if(!empty($holiday['groups'])&&!array_intersect($holiday['groups'],$idx['groups'][$e]??[]))continue;
+        $nature=$holiday['kind']??'official';
+        if($ordinary&&$nature==='season')continue;
+        $best=['name'=>$holiday['name'],'kind'=>'holiday','nature'=>$nature,'shifts'=>[]];
+        // An official holiday inside a season is never charged to the entitlement.
+        if($nature==='official')break;
     }
     if($duty&&$best&&!$best['shifts'])$best=$duty;
     if(!$best)return ['type'=>'gap','name'=>'','shifts'=>[]];
     $type=$best['shifts']?'work':(($best['kind']??'holiday')==='holiday'?'holiday':'rest');
-    return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']];
+    return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']]+($type==='holiday'&&isset($best['nature'])?['kind'=>$best['nature']]:[]);
 }
 
 function calendarPreview($c,$d,$employee){

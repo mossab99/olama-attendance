@@ -61,6 +61,8 @@ function browserDecision($e,$p){
         try{$code=approvalCode($p['code']??null);}
         catch(Fault $err){rejectIssue($e,'codeFormat',$err->getMessage(),400,$context);}
         if(!hash_equals($b['code'],$code))rejectIssue($e,'codeMismatch','رمز المطابقة غير صحيح. طابق رقم الطلب مع الهاتف ثم أدخل الأرقام الستة مجدداً.',400,$context);
+        foreach($all as $id=>$old)if($id!=$ref&&$old['status']==='pending')
+            put('browser',$e,today(),['ref'=>$id,'status'=>'rejected','reason'=>'اعتُمد طلب آخر لهذا الموظف']);
         foreach($all as $id=>$old)if(in_array($old['status'],['approved','suspended']))
             put('browser',$e,today(),['ref'=>$id,'status'=>'revoked','reason'=>$reason]);
     }
@@ -94,7 +96,7 @@ function punch($op,$c,$e,$p){
         if($arrival&&$arrival['gps'])$action=$arrival;
     }
     if(movementKey($requested)!==''&&isset($day['events'][$requested])){
-        $title=['in'=>'حضورك','out'=>'انصرافك','exit'=>'مغادرتك','return'=>'عودتك'][explode('-',$requested)[1]];
+        $title=['in'=>'حضورك','out'=>'انصرافك','exit'=>'مغادرتك','return'=>'عودتك'][rtrim(explode('-',$requested)[1],'0123456789')];
         $clock=wp_date('H:i',$day['events'][$requested],new \DateTimeZone('Asia/Amman'));
         $duplicate=new Fault("تم تسجيل $title مسبقاً الساعة $clock. لا حاجة لإعادة التسجيل.",409);
         $duplicate->recorded=true;throw $duplicate;
@@ -140,39 +142,72 @@ function submit($c,$e,$d,$p){
     $type=$p['type'];$reason=note($p);
     $data=compact('type','reason');
     $day=day($c,$e,$d);
+    if($type==='objection'){
+        allow(can('self')&&person($e)['uid']==get_current_user_id());
+        check(isset($p['day'])&&$d<=today());
+        foreach(requests($e,$d,$d) as $old)check($old['type']!=='objection'||$old['status']!=='pending','اعتراض قيد المراجعة');
+        return put('request',$e,$d,$data);
+    }
     $slot=(int)($p['slot']??0);
     $s=$day['slots'][$slot]??null;
     check($s,'لا يوجد دوام في هذا التاريخ');
     $open=array_filter(requests($e,$d,$d),fn($r)=>in_array($r['status'],['pending','approved']));
     foreach($open as $r){
         if($type==='leave'||$r['type']==='leave')check(false,'يوجد طلب متعارض',409);
-        if($r['type']===$type&&$type!=='correction')check(false,'طلب مكرر',409);
+        if($r['type']===$type&&!in_array($type,['correction','permission'],true))check(false,'طلب مكرر',409);
     }
     switch($type){
         case 'permission':
             $start=at($d,$p['start']);$finish=at($d,$p['finish']);
             check($start>=$s['start']&&$finish>$start&&$finish<=$s['finish']);
             $purpose=$p['purpose']??'personal';
-            check(in_array($purpose,['personal','medical','official','late','early','outside'],true));
-            check($purpose!=='late'||($start===$s['start']&&!isset($s['morning'])),'ابدأ إذن التأخر من بداية الدوام المدرسي');
-            check($purpose!=='early'||($finish===$s['finish']&&!isset($s['afternoon'])),'ينتهي الإذن في نهاية الدوام المدرسي');
-            $rules=$c['permissions']??[];
+            $permit=permitTypes($c)[$purpose]??null;
+            check($permit,'نوع مغادرة غير متاح');
+            $mode=$permit['mode'];$pay=$permit['pay'];$limited=!empty($permit['limited']);
+            check($mode!=='late'||($start===$s['start']&&!isset($s['morning'])),'ابدأ إذن التأخر من بداية الدوام المدرسي');
+            check($mode!=='early'||($finish===$s['finish']&&!isset($s['afternoon'])),'ينتهي الإذن في نهاية الدوام المدرسي');
+            $rules=permissionLimits($c,$e);
             $duration=($finish-$start)/60;
-            $month=substr($d,0,7);
-            $count=1;$sum=$duration;
-            foreach(requests($e,$month.'-01',date('Y-m-t',strtotime($d))) as $other){
-                if($other['type']==='permission'&&in_array($other['status'],['pending','approved'])){
-                    $count++;$sum+=($other['finish']-$other['start'])/60;
-                }
+            $n=1;$same=[];
+            foreach(requests($e,$d,$d) as $other){
+                if($other['type']!=='permission')continue;
+                // Numbers of cancelled requests stay reserved for their recorded taps.
+                if($mode==='temp'&&permitMode($other)==='temp'&&(int)$other['slot']===$slot)$n=max($n,($other['n']??1)+1);
+                if(!in_array($other['status'],['pending','approved'],true))continue;
+                check($finish<=$other['start']||$start>=$other['finish'],'تتداخل المغادرة مع طلب آخر في اليوم نفسه',409);
+                check($mode==='temp'||permitMode($other)!==$mode||(int)$other['slot']!==$slot,'طلب مكرر',409);
+                $same[]=$other;
             }
-            foreach(['minutes'=>$duration,'total'=>$sum,'count'=>$count] as $k=>$value)
-                check(empty($rules[$k])||$value<=$rules[$k],'تجاوز حد المغادرات المسموح');
+            check($n<=9,'بلغت حد المغادرات في هذا اليوم');
+            if($limited){
+                $use=permissionUsage($e,$d);
+                foreach(['minutes'=>[$duration,'مدة المغادرة الواحدة بالدقائق'],'daily'=>[$use['daily']+1,'عدد المغادرات في اليوم'],
+                    'count'=>[$use['count']+1,'عدد المغادرات في الشهر'],'total'=>[$use['total']+$duration,'دقائق المغادرات في الشهر']] as $k=>[$value,$title])
+                    check(empty($rules[$k])||$value<=$rules[$k],'تجاوز حد المغادرات المسموح · '.$title.' · الحد '.($rules[$k]??''));
+            }
             if(isset($rules['retro']))check($start>=time()-$rules['retro']*86400,'انتهت مهلة المغادرة');
             if(!empty($rules['lead']))check($start>=time()+60*$rules['lead'],'يلزم تقديم الطلب مسبقاً');
-            $data+=compact('start','finish','slot','purpose');break;
+            $data+=compact('start','finish','slot','purpose','mode','pay','limited','n')+['permitName'=>$permit['name']];
+            $rule=!empty($permit['converts'])?convertRule($c,$e):null;
+            $effect=null;
+            if($rule){
+                $data['convert']=$rule+['shift'=>array_sum(array_map(fn($x)=>$x['finish']-$x['start'],$day['slots']))];
+                $before=leaveAccount($c,$e,$d)['converted'][$d]??[];
+                $after=leaveAccount($c,$e,$d,[$data+['day'=>$d,'status'=>'pending']])['converted'][$d]??[];
+                $sum=fn($x,$s='')=>($x['approved'.$s]??0)+($x['pending'.$s]??0);
+                if($units=$sum($after)-$sum($before)){
+                    $entitled=entitlements($c,$e)[$after['category']]??null;
+                    $unpaid=($entitled['classification']??'paid')==='unpaid'?$units:max(0,$sum($after,'Over')-$sum($before,'Over'));
+                    check(!$unpaid||($entitled['over']??'block')==='unpaid'||($entitled['classification']??'')==='unpaid','تتحول هذه المغادرة إلى إجازة، والرصيد المتاح غير كافٍ');
+                    $effect=['units'=>$units,'name'=>$after['name'],'unpaid'=>$unpaid];
+                }
+            }
+            if(!empty($p['preview']))return ['convert'=>$effect,'pay'=>$pay,'minutes'=>$duration,'limited'=>$limited];
+            if($effect)$data['effect']=$effect;
+            break;
         case 'correction':
             $key=$slot.'-'.$p['movement'];
-            check(in_array($p['movement'],['in','out','exit','return'],true));
+            check(movementKey($key)!=='');
             $effective=at($d,$p['clock']);
             if(!empty($p['ref'])){
                 $a=last(rows('attempt',$e,$d,$d,(int)$p['ref']));
@@ -191,6 +226,7 @@ function submit($c,$e,$d,$p){
 }
 function decision($c,$e,$p){
     $ref=(int)$p['ref'];$r=requests($e)[$ref]??null;check($r);
+    if(!empty($p['bulk']))check(($p['status']??'')==='approved'&&($p['range']??'one')==='one'&&bulkEligible($c,$e,$r),'يتطلب مراجعة فردية',409);
     if(($p['range']??'')==='all'&&!empty($r['batch'])){
         $ids=[];
         foreach(requests($e,$r['from'],$r['until']) as $other){
@@ -227,7 +263,7 @@ function decision($c,$e,$p){
         check(($r['status']==='pending'&&in_array($status,['approved','rejected'],true))||($r['status']==='approved'&&$status==='cancelled'),'تم اتخاذ القرار مسبقاً',409);
     }
     $id=put('decision',$e,$d,compact('ref','status','reason'));
-    if($status==='approved'&&$r['type']!=='leave'){
+    if($status==='approved'&&!in_array($r['type'],['leave','objection'],true)){
         $day=day($c,$e,$d);
         check(!$day['conflict']&&$day['slots'],'تعارض مع جدول الدوام',409);
     }
@@ -240,13 +276,15 @@ function notices($e,$d){
     foreach(rows(null,$e,$from,$to) as $r){
         $text=match($r['kind']){
             'browser'=>'المتصفح',
+            'day_notice'=>['normal'=>'أُلغي قرار اليوم','outage'=>'عطل تقني عام · راجع الحركات وقدّم تصحيحاً عند الحاجة','closed'=>'تعطيل رسمي'][$r['outcome']],
             'decision'=>'قرار الطلب #'.$r['ref'],
             'trip'=>!empty($r['cancelled'])?'إلغاء تكليف الجولة':'تعديل تكليف الجولة · '.$r['clock'],
             'notice'=>$r['text'],
+            'verdict'=>$r['subject']==='absence'?($r['outcome']==='excused'?'غياب بعذر':'غياب دون عذر · يمكنك تقديم طلب تصحيح أو إجازة'):($r['outcome']==='confirmed'?'تأكيد تحويل تجاوز المغادرة إلى إجازة':'تجاوز المغادرة دون تحويل'),
             'result'=>in_array($r['outcome'],['inside','escort'])?'':'تعذر التسجيل · يمكنك تقديم طلب تصحيح',
             default=>''
         };
-        if($text)$out[]=['day'=>$r['day'],'text'=>$text,'status'=>$r['status']??$r['outcome']??''];
+        if($text)$out[]=['day'=>$r['day'],'text'=>$text,'status'=>in_array($r['kind'],['verdict','day_notice'],true)?'':($r['status']??$r['outcome']??'')];
     }
     return array_reverse($out);
 }
@@ -286,13 +324,20 @@ function dispatch($op,$p){
     }
     if($op==='rounds')return transportMonth($c,$d);
     if($op==='trips')return transportCatalog($c,$d);
-    if(in_array($op,['settings','publish','draft','calendarPreview'],true)){
+    if($op==='monthSummary')return monthSummary($c,$d);
+    if($op==='dayNotice')return decideNotice($c,$d,$p);
+    if($op==='exceptions'){
+        allow(can('leave'));
+        return dayExceptions($c,$d,true);
+    }
+    if($op==='leaveReport')return leaveReport($c,$d,$p);
+    if(in_array($op,['settings','publish','draft','calendarPreview','leavePreview'],true)){
         allow(can('configure')&&can('manage_sites')&&can('manage_schedules'));
         $live=last(rows('config'));
         $version=$live['id']??0;
         $draft=last(rows('draft','admin:'.$uid));
         if(($draft['base']??null)!=$version||!$draft)$draft=[];
-        if($op==='settings')return ['campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'staff'=>calendarStaff(settingsStaff()),
+        if($op==='settings')return ['reviewStart'=>$c['reviewStart']??today(),'leaveYear'=>leavePeriod(['leave'=>['year'=>'academic']],today()),'campus'=>CAMPUS,'calendar'=>calendarInfo(),'settings'=>$c,'permitDefaults'=>DEFAULT_PERMITS,'staff'=>calendarStaff(settingsStaff()),
             'version'=>$version,'published'=>$live['stamp']??null,'author'=>$live['actor']??null,
             'draft'=>$draft['settings']??null,'revision'=>$draft['id']??0];
         check(($p['version']??null)==(last(rows('config'))['id']??0),'تغيّرت الإعدادات',409);
@@ -300,6 +345,7 @@ function dispatch($op,$p){
         $settings=$p['settings']??null;
         if(is_array($settings))unset($settings['_version'],$settings['_published']);
         check(is_array($settings)&&strlen(wp_json_encode($settings))<1000000);
+        $settings['reviewStart']=dateOK($settings['reviewStart']??$c['reviewStart']??today());
         guardCalendarGroups($draft['settings']??$c,$settings);
         validateClockTolerance($settings);
         $settings['clockTolerance']??=120;
@@ -309,6 +355,10 @@ function dispatch($op,$p){
         if($op==='calendarPreview'){
             validate($settings);
             return calendarPreview($settings,$d,$p['employee']??'');
+        }
+        if($op==='leavePreview'){
+            validate($settings);validateLeaveSetup($settings);
+            return leavePreview($settings,$d);
         }
         if($op==='draft'){
             foreach(['plans','sites','pilot','balances','scope'] as $field)check(is_array($settings[$field]??null));
@@ -351,22 +401,41 @@ function dispatch($op,$p){
                     $stamp=$slot[$key]??null;
                     $times[$key]=$stamp?(new \DateTimeImmutable('@'.$stamp))->setTimezone($zone)->format('H:i'):null;
                 }
-                $slots[]=array_intersect_key($slot,array_flip(['in','out','finish']))+compact('times');
+                $slots[]=array_intersect_key($slot,array_flip(['in','out','finish','awaySince','breaks']))+compact('times');
             }
             $offset=$zone->getOffset(new \DateTimeImmutable());
             return $state+['day'=>compact('offset')+array_intersect_key($current,array_flip(['d','actions','conflict','leave','events','nextAction','calendar','status','flags','durations','worked','missing']))+compact('slots')];
         }
         $history=[];
         if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);
-        return $state+[
+        $week=[];
+        if(isset($p['week'])){
+            $period=period($me,$d);
+            $days=isset($period['snapshot'])&&$period['stage']!=='reopen'
+                ?array_column($period['snapshot'],'pay')
+                :payEffects($c,$me,substr($d,0,7).'-01',date('Y-m-t',strtotime($d)));
+            $state['deducted']=array_sum(array_column(array_filter($days),'absent'))+array_sum(array_column(array_filter($days),'unpaid'));
+            $start=strtotime($d.' -'.date('w',strtotime($d)).' days');
+            for($i=0;$i<7;$i++){
+                $date=date('Y-m-d',$start+$i*86400);
+                $one=day($c,$me,$date);
+                $week[]=array_intersect_key($one,array_flip(['d','status','worked']));
+                if($date<today()&&!$one['pending']&&!$one['events']&&empty($one['absence'])&&!$one['leave']&&empty($one['partial'])
+                    &&$one['slots']&&recordingOn($c,$me,$date)&&absenceWindowEnded($one['slots'],$c)
+                    &&in_array(period($me,$date)['stage']??'open',['open','reopen'],true))$state['explain']=$date;
+            }
+        }
+        return $state+compact('week')+[
             'requests'=>array_values(requests($me,substr($d,0,7).'-01',date('Y-m-t',strtotime($d)))),
-            'notices'=>notices($me,$d),'balance'=>balance($c,$me,substr($d,0,4)),'history'=>$history,'day'=>$current];
+            'notices'=>notices($me,$d),'balance'=>balance($c,$me,$d),'leaveInfo'=>leaveInfo($c,$me,$d),'history'=>$history,'day'=>$current];
     }
     $e=$p['employee']??$me;
-    allow(is_string($e)&&$e!==''&&($e===$me||isset(roster()[$e])));
+    $review=in_array($op,['period','decide','request','adjust','evidence','verdict'],true);
+    allow(is_string($e)&&$e!==''&&($e===$me||isset(roster()[$e])||($review&&isset(reportStaff(substr($d,0,7).'-01',date('Y-m-t',strtotime($d)))[$e]))));
     if($e===$me)allow(can('self'));
-    else allow(scope($c,$e)&&in_array($op,['period','trip','browser','decide','request','adjust','evidence','milestone'],true));
+    else allow(scope($c,$e)&&in_array($op,['period','trip','browser','decide','request','adjust','evidence','milestone','verdict'],true));
     switch($op){
+        case 'verdict':return decideDay($c,$e,$d,$p);
         case 'milestone':return milestone($c,$e,$d,$p);
         case 'adjust':return adjustLeave($c,$e,$d,$p);
         case 'evidence':return evidence($e,$p);

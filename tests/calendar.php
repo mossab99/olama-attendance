@@ -11,6 +11,8 @@ function today(){return '2027-02-01';}
 function last($rows){return end($rows)?:[];}
 function roster(){return ['01'=>['eid'=>'01','uid'=>1],'02'=>['eid'=>'02','uid'=>2]];}
 function workPolicy($c,$date){return $c;}
+function knownStaff($e){return isset(roster()[$e]);}
+function person($e){return roster()[$e];}
 function validateRecipients($c){}
 function rows($kind){return $GLOBALS['fixtures'][$kind]??[];}
 function allow($ok){check($ok);}
@@ -101,7 +103,7 @@ check(day($c,'01',$d,at($d,'16:00'))['status']==='incomplete');
 $fixtures['event']=[['key'=>'0-in','effective'=>at($d,'07:20')],['key'=>'0-out','effective'=>at($d,'13:00')]];
 $r=day($c,'01',$d,at($d,'16:00'));
 check($r['status']==='present'&&in_array('late',$r['flags'])&&in_array('early',$r['flags']));
-$fixtures=['request'=>[['id'=>10,'kind'=>'request','type'=>'leave','classification'=>'duty']],
+$fixtures=['request'=>[['id'=>10,'kind'=>'request','day'=>$d,'type'=>'leave','classification'=>'duty']],
     'decision'=>[['kind'=>'decision','ref'=>10,'status'=>'approved']]];
 check(day($c,'01',$d,at($d,'12:00'))['status']==='duty','official duty');
 $fixtures=[];

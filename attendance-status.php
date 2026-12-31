@@ -10,8 +10,12 @@ function classifyDay($r,$now){
     if($r['beyond'])$flags[]='late';
     if($r['early'])$flags[]='early';
     if($r['permissionStats'])$flags[]='permission';
+    if(!empty($r['proposed']))$flags[]='proposed';
+    if(!empty($r['pay']['converted']))$flags[]='converted';
+    if(!empty($r['pay']['unpaid'])||!empty($r['pay']['absent'])||!empty($r['pay']['seconds']))$flags[]='unpaid';
     $status=$r['calendar']['type'];
     if($r['conflict'])$status='conflict';
+    elseif(!empty($r['absence']))$status=$r['absence']==='excused'?'excused':'absent';
     elseif($r['leave'])$status=$r['leaveClass']==='duty'?'duty':'leave';
     elseif($r['slots']){
         $status='scheduled';
@@ -21,7 +25,7 @@ function classifyDay($r,$now){
                 $status='incomplete';break;
             }
             if($s['in']){
-                $status=isset($r['events']["$i-exit"])&&!isset($r['events']["$i-return"])?'away':'working';
+                $status=!empty($s['awaySince'])?'away':'working';
             }else $status=$now>=($s['authorizedStart']??$s['start'])?'awaiting':'scheduled';
             break;
         }

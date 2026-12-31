@@ -48,3 +48,21 @@
  #oa .cal-grid>b{display:none}
  #oa .cal-grid>div{margin:4px 0;padding:9px}
 }
+#oa .lv-editor p{line-height:1.8}
+#oa .lv-tick{display:inline-flex!important;align-items:center;gap:6px;margin:3px 0;font-weight:normal}
+#oa .lv-tick input,#oa .cal-scroll td .lv-tick input{appearance:auto;width:18px;min-width:18px;height:18px;min-height:18px;margin:0;accent-color:#184ccc}
+#oa .lv-options .lv-tick{display:flex!important}
+#oa .lv-editor .people .lv-tick,#oa .lv-editor .days .lv-tick{display:flex!important}
+#oa .lv-table td{vertical-align:top}
+#oa .lv-table td input[type=number]{min-width:76px;max-width:110px}
+#oa .lv-table input:disabled,#oa .lv-table select:disabled{opacity:.45}
+#oa .lv-effect{font-weight:bold;color:#143b88;min-width:130px}
+#oa .lv-note{padding:10px 14px;border-radius:12px;background:#eaf2ff;color:#123979}
+#oa .lv-note.warn{background:#fff2d9;color:#853c00}
+#oa .lv-chip{display:inline-block;margin:2px;padding:2px 9px;border-radius:14px;background:#e5edfb;color:#183a78;font-size:13px}
+#oa .lv-chip.own{background:#f1e6ff;color:#54298c}
+#oa .cal-audience{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px}
+#oa .cal-times.three{grid-template-columns:repeat(3,minmax(0,1fr)) auto}
+@media(max-width:950px){#oa .cal-times.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#oa .lv-table .lv-tick{white-space:nowrap}
+#oa .lv-table td select{min-width:165px}

@@ -20,7 +20,7 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
    const id='r'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
    const week=days.map((_,n)=>n<5?[['07:30','14:30','school']]:[]);
    return {groups:{id,name:'',staff:[],template:''},templates:{id,name:'',week,type:rules.types[0]?.id||'',from:today,to:''},
-     types:{id,name:''},holidays:{name:'',from:today,to:today},
+     types:{id,name:''},holidays:{name:'',from:today,to:today,kind:'official',groups:[]},
      duties:{name:'',from:today,to:today,group:'',eid:'',start:'08:00',finish:'12:00'},
      rules:{name:'',from:today,to:today,kind:'weekly',group:'',template:'',priority:10},
      service:{eid:'',from:'',to:''}}[tab];
@@ -34,6 +34,8 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
  function lockReason(g){
    if(g.staff.length)return 'مرتبطة بموظفين';
    if([...rules.rules,...rules.duties].some(r=>r.group===g.id))return 'مرتبطة بتكليف';
+   if(rules.holidays.some(h=>h.groups?.includes(g.id)))return 'مرتبطة بعطلة';
+   if(model.leave?.policies?.some(p=>p.groups.includes(g.id)))return 'مرتبطة بسياسة إجازات';
    if(savedGroups().some(x=>x.id===g.id&&x.staff.length))return 'احفظ فك الربط كمسودة أولاً';
    return '';
  }
@@ -96,12 +98,17 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
  function definitions(){
    const duty=tab==='duties',dated=tab!=='types';
    const targets=[['','اختر المجموعة أو الموظف'],...groups.map(g=>['g:'+g.id,'مجموعة · '+g.name]),...employees.map(([id,name])=>['e:'+id,'موظف · '+name])];
-   const heading=duty?'يحوّل يوم الراحة أو العطلة إلى دوام رسمي ضمن المدة المحددة. يظل يوم العمل العادي كما هو.':dated?'تسري هذه العطل على الموظفين فقط.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
+   const heading=duty?'يحوّل يوم الراحة أو العطلة إلى دوام رسمي ضمن المدة المحددة. يظل يوم العمل العادي كما هو.':dated?'تسري هذه العطل على دوام الموظفين ولا تغيّر تقويم الطلبة.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
    const top='<p>'+heading+'</p>'+btn('+ إضافة '+labels[tab],'add');
    if(duty)return top+rules.duties.map((r,i)=>'<div class="cal-duty"><div class="pair">'+
      field('اسم التكليف','name'+i,r.name)+select('المكلّف','target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group)+'</div><div class="cal-times">'+
      field('من تاريخ','from'+i,r.from,'date')+field('إلى تاريخ','to'+i,r.to,'date')+field('من ساعة','start'+i,r.start,'time')+
      field('إلى ساعة','finish'+i,r.finish,'time')+btn('حذف','deleteRow',i)+'</div></div>').join('');
+   if(tab==='holidays')return top+'<p>«رسمية» لا تُخصم من رصيد أحد. «مرصودة» هي عطلة موسمية تُحتسب من استحقاق المعلمين والسائقين، فحدّد مجموعاتها حتى لا تشمل الإداريين. إذا وقعت عطلة رسمية داخل عطلة مرصودة تُحتسب رسمية.</p>'+
+     rules.holidays.map((r,i)=>'<div class="cal-duty"><div class="cal-times three">'+field('اسم العطلة','name'+i,r.name)+field('من تاريخ','from'+i,r.from,'date')+field('إلى تاريخ','to'+i,r.to,'date')+btn('حذف','deleteRow',i)+'</div>'+
+       select('نوع العطلة','kind'+i,[['official','رسمية لا تُخصم من الرصيد'],['season','مرصودة تُحتسب من استحقاق الإجازة']],r.kind||'official')+
+       '<div class="cal-audience"><b>تشمل</b>'+(r.groups?.length?'':'<span>جميع الموظفين</span>')+groups.map((g,j)=>'<label class="lv-tick"><input type="checkbox" name="cal-audience'+i+'-'+j+'" '+(r.groups?.includes(g.id)?'checked':'')+'>'+esc(g.name)+'</label>').join('')+'</div>'+
+       ((r.kind==='season'&&!r.groups?.length)?'<p class="lv-note warn">هذه العطلة المرصودة تشمل الجميع بمن فيهم الإداريون أصحاب الرصيد المرن.</p>':'')+'</div>').join('');
    return top+'<div class="cal-scroll cal-def"><table><thead><tr><th>الاسم</th>'+
      (dated?'<th>من تاريخ</th><th>إلى تاريخ</th>':'')+'<th>الإجراء</th></tr></thead><tbody>'+
      rules[tab].map((r,i)=>{
@@ -120,8 +127,8 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
      '<p>يشمل الفحص كل الموظفين المرتبطين. يعرض الجدول المسودة قبل الإجازات والتكليفات الميدانية. لا يغيّر الأيام السابقة.</p>'+
      gaps.map(x=>'<div class="cal-gap">'+btn(esc(person(x.id)),'view',x.id)+' '+x.work+' أيام عمل · أيام بلا جدول <bdi>'+x.gaps.map(d=>d.slice(-2)).join(', ')+'</bdi></div>').join('');
  }
- function render(){
-   let html='<div class="cal-editor">'+Object.entries(names).map(([key,label])=>button(label,'cal','tab|'+key,key===tab?'selected':'')).join('');
+ function render(destination){
+   let html='<div class="cal-editor">'+Object.entries(names).filter(([k])=>!destination||(['members','groups','service'].includes(k)===(destination==='people'))).map(([key,label])=>button(label,'cal','tab|'+key,key===tab?'selected':'')).join('');
    if(tab==='groups')return html+groupTable()+'</div>';
    if(tab==='members')return html+memberTable()+'</div>';
    if(tab==='preview')return html+preview()+'</div>';
@@ -151,6 +158,10 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
    if(['types','holidays','duties'].includes(tab)){
      rules[tab].forEach((r,i)=>{
        for(const k of ['name','from','to','start','finish'])if(get(k+i)!==null)r[k]=get(k+i).trim();
+       if(tab==='holidays'){
+         r.kind=get('kind'+i);
+         r.groups=groups.filter((g,j)=>data.has('cal-audience'+i+'-'+j)).map(g=>g.id);
+       }
        if(tab==='duties'){
          const target=get('target'+i);
          r.group=target.startsWith('g:')?target.slice(2):'';
