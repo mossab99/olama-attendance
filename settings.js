@@ -82,7 +82,7 @@ function fields(){
  selectField(tr('التسامح مع اختلاف توقيت الجهاز','Device clock tolerance'),'clockTolerance',
    [[30,tr('صارم · 30 ثانية','Strict · 30 seconds')],[60,tr('متوازن · 60 ثانية','Balanced · 60 seconds')],[120,tr('مرن · 120 ثانية (الافتراضي)','Flexible · 120 seconds (default)')]],c.clockTolerance)+
  '<p>'+tr('ينطبق على فرق الساعة فقط. يجب أن تكون قراءة الموقع خلال آخر 30 ثانية. يُعتمد وقت الخادم لتسجيل الدوام.','Only the clock difference is compensated. Location must be at most 30 seconds old. Attendance uses server time.')+'</p>';
- case 7:return (destination==='schedule'?timeline():'')+calendarEditor.render(destination);
+ case 7:return calendarEditor.current()==='year'?timeline():calendarEditor.render(destination);
  case 1:if(!p)return button('تقويم الموظفين والنماذج','panel',7)+button('＋ جدول مباشر','addPlan')+button('＋ عطلة','holiday');
  return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length?button('حذف الجدول','removePlan'):'')+
  '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||tr('جدول ','Schedule ')+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
@@ -121,7 +121,7 @@ function collect(){
    }
  });
  if(panel===8)c.mode=data.get('mode');
- if(panel===7)calendarEditor.collect(f);
+ if(panel===7&&calendarEditor.current()!=='year')calendarEditor.collect(f);
  if(panel===1&&p)Object.assign(p,{name:data.get('title'),priority:number('priority'),from:data.get('from'),to:data.get('to'),days:data.getAll('weekday').map(Number),staff:data.getAll('member'),shifts:data.getAll('start').map((a,i)=>[a,data.getAll('finish')[i],p.shifts[i]?.[2]||'school'])});
  if(panel===2)for(const k of ['late','early','window','validity'])c[k]=number(k);
  if(panel===6){
@@ -136,7 +136,7 @@ function collect(){
 }
 let destination='overview',year=Number(state.today.slice(0,4));
 const folders=[
- ['overview','نظرة عامة',[9]],['people','الموظفون',[7]],['schedule','الدوام والعطل',[7,1,2]],
+ ['overview','نظرة عامة',[9]],['people','الموظفون',[7]],['schedule','الدوام والعطل',[7,2]],
  ['leaves','الإجازات والمغادرات',[5]],['punch','التسجيل',[0,3]],['reports','الصلاحيات والتنبيهات',[4,6]]
 ];
 let base;
@@ -157,7 +157,7 @@ function overview(){
     selectField('<span class="sr">سياسة الإجازات</span>','groupLeave'+i,[['','غير محددة'],...model.leave.policies.map(p=>[p.id,p.name])],policy?.id)+'</td><td>'+button(esc(policy?.limits?.daily??model.permissions?.daily??'تحديد')+' / يوم','policy',policy?.id)+'</td></tr>';
  }).join('');
  return '<p>تطبّق خيارات الموظف الفردية قبل إعدادات مجموعته.</p><div class="oa-scroll"><table><thead><tr><th>المجموعة</th><th>نموذج الدوام</th><th>العطل</th><th>سياسة الإجازات</th><th>المغادرات</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
- button(rows?'تعديل المجموعات':'أنشئ مجموعة للبدء','destination','7|people')+button('نماذج الدوام','destination','7|schedule')+button('سياسات الإجازات','policy');
+ button(rows?'تعديل المجموعات':'أنشئ مجموعة للبدء','destination','7|people')+button('نماذج الدوام','destination','7|schedule|templates')+button('سياسات الإجازات','policy');
 }
 function timeline(){
  const cal=model.calendarRules,start=Date.UTC(year,0),end=Date.UTC(year+1,0);
@@ -178,7 +178,9 @@ function timeline(){
 function setup(){
  const current=folders.find(x=>x[0]===destination);
  const nav=folders.map(([id,name,panels])=>button(name,'destination',panels[0]+'|'+id,id===destination?'selected':'')).join('');
- const sub=current?.[2].length>1?'<div class="oa-sub">'+current[2].map(i=>button(i===1?'جداول مباشرة سابقة':i===7?'التقويم':sections[i],'destination',i+'|'+destination,panel===i?'current':'')).join('')+'</div>':'';
+ const sub=destination==='schedule'?'<div class="oa-sub oa-schedule-tabs">'+
+   button('التقويم','destination','7|schedule',panel===7&&calendarEditor.current()==='year'?'current':'')+
+   calendarEditor.navigation(destination,panel===7)+button('سياسات الدوام','destination','2|schedule',panel===2?'current':'')+'</div>':current?.[2].length>1?'<div class="oa-sub">'+current[2].map(i=>button(sections[i],'destination',i+'|'+destination,panel===i?'current':'')).join('')+'</div>':'';
  return '<div class="workspace oa-settings"><aside>'+nav+'</aside><section><h2>'+esc(current?.[1]||sections[panel])+'</h2>'+sub+
  '<form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة محفوظة':'')+'</p>'+
  '<div class="oa-save"><span>الإصدار '+esc(settings.version)+' · <b id="changes">'+changeCount()+'</b> حقول غير منشورة</span>'+button('حفظ مسودة','draft')+button('مراجعة ونشر','panel',8,'save')+'</div></section></div>';
@@ -217,7 +219,7 @@ async function click(b,value,e,ref){
  case 'policy':collect();destination='leaves';panel=5;leaveEditor.focusPolicy(value);redraw();return;
  case 'destination':case 'panel':{
    collect();panel=Number(e);destination=panel===8?'review':ref||(panel===7?'schedule':'')||folders.find(x=>x[2].includes(panel))?.[0]||'overview';
-   if(panel===7)await calendarEditor.act('tab',ref==='people'?'groups':value.split('|')[2]||'templates');
+   if(panel===7)await calendarEditor.act('tab',ref==='people'?'groups':value.split('|')[2]||'year');
    redraw();return;
  }
  case 'all':case 'none':
@@ -286,7 +288,12 @@ function change(t){
 initModel();
 base=cloneSettings(model);
 if(settings.draft)initModel(settings.draft);
-return {setup,click,change,mounted};
+async function showEmployee(){
+ collect();
+ await calendarEditor.act('check');
+ redraw();
+}
+return {setup,click,change,mounted,showEmployee};
 };
 
 // Compare effective values without rewriting the submitted configuration.

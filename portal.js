@@ -1085,6 +1085,7 @@ root.onchange=ev=>{
    issueVersion=t.value;issueFilter='all';sheetPage=0;
    root.querySelector('.body').innerHTML=monitor();renderList();return;
  }
+ if(page==='settings'&&t.name==='cal-employee')return run(editor.showEmployee);
  if(page==='settings')editor.change(t);
  if(t.name==='reportType')filterReport();
  if(ev.target.id==='oadate'&&ev.target.value){date=ev.target.value;sheetPage=0;run(load);}};

@@ -156,14 +156,15 @@ function calendarDate($c,$e,$d,$idx=null,$ordinary=false){
 function calendarPreview($c,$d,$employee){
     $idx=calendarIndex($c);$rows=[];$detail=[];$dates=monthDays($d);
     foreach(roster() as $person){
-        $id=$person['eid'];$gaps=[];$work=0;
+        $id=$person['eid'];$gaps=[];$work=$covered=0;
         foreach($dates as $date){
             $day=calendarDate($c,$id,$date,$idx);
             if($day['type']==='gap')$gaps[]=$date;
             if($day['type']==='work')$work++;
+            if(!in_array($day['type'],['inactive','gap'],true))$covered++;
             if($employee===$id)$detail[$date]=$day;
         }
-        $rows[]=compact('id','work','gaps');
+        $rows[]=compact('id','work','gaps','covered');
     }
     return compact('rows','detail');
 }

@@ -489,3 +489,6 @@
 #oa .oa-credit input[type=checkbox],#oa dialog input[type=checkbox]{appearance:auto;min-height:20px;width:20px;flex:none}
 #oa .oa-matrix .wd-credited,#oa .oa-week .wd-credited{background:#d6e8ff;color:#143f8e}
 #oa .oa-matrix .wd-excluded,#oa .oa-week .wd-excluded{background:#f2f3f5;color:#556179}
+
+#oa .oa-sub.oa-schedule-tabs{gap:4px}
+#oa .oa-schedule-tabs button{padding-inline:9px;white-space:nowrap}

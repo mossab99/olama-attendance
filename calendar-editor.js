@@ -1,6 +1,6 @@
 // HR editor. Only the PHP resolver decides which shifts actually apply.
 window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff,model}){
- const names={groups:'تعريف المجموعات',members:'ربط الموظفين',types:'أنواع الدوام',templates:'نماذج الدوام',holidays:'عطل الموظفين',duties:'التكليفات',service:'فترات الخدمة',preview:'تقويم الشهر والتغطية'};
+ const names={groups:'تعريف المجموعات',members:'ربط الموظفين',types:'أنواع الدوام',templates:'نماذج الدوام',holidays:'عطل الموظفين',duties:'التكليفات',service:'فترات الخدمة',preview:'تقويم الشهر'};
  const kinds={weekly:'دوام اعتيادي',season:'موسمي',holiday:'عطلة رسمية',exception:'دوام استثنائي'};
  const days=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
  const types={work:'دوام',gap:'بلا جدول',inactive:'خارج الخدمة',holiday:'عطلة',rest:'راحة'};
@@ -118,17 +118,22 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
      }).join('')+'</tbody></table></div>';
  }
  function preview(){
-   let html=field('الشهر','month',month,'month')+select('الموظف','employee',employees,eid)+btn('فحص التغطية','check');
+   const active=employees.filter(([id])=>result?.rows.some(x=>x.id===id&&(x.covered??x.work)>0));
+   let html=field('الشهر','month',month,'month')+btn('عرض التقويم','check');
    if(!result)return html;
-   const gaps=result.rows.filter(x=>x.gaps.length);
+   if(!active.length)return html+'<p>لا توجد جداول لهذا الشهر. اختر شهراً آخر.</p>';
+   html+=select('الموظف','employee',active,eid);
    return html+'<h3>'+esc(person(eid))+' · '+esc(month)+'</h3><div class="cal-grid">'+days.map(d=>'<b>'+d+'</b>').join('')+
      Object.entries(result.detail).map(([date,d],i)=>'<div class="cal-'+d.type+'" '+(!i?'style="grid-column-start:'+(new Date(date+'T12:00:00').getDay()+1)+'"':'')+'><b>'+date.slice(-2)+'</b> '+types[d.type]+'<br>'+esc(d.name)+d.shifts.map(s=>'<bdi dir="ltr">'+esc(s.slice(0,2).join('–'))+'</bdi>').join('')+'</div>').join('')+
-     '</div><h3>موظفون بلا تغطية · '+gaps.length+' من '+result.rows.length+'</h3>'+
-     '<p>يشمل الفحص كل الموظفين المرتبطين. يعرض الجدول المسودة قبل الإجازات والتكليفات الميدانية. لا يغيّر الأيام السابقة.</p>'+
-     gaps.map(x=>'<div class="cal-gap">'+btn(esc(person(x.id)),'view',x.id)+' '+x.work+' أيام عمل · أيام بلا جدول <bdi>'+x.gaps.map(d=>d.slice(-2)).join(', ')+'</bdi></div>').join('');
+     '</div>';
+ }
+ function navigation(destination,enabled=true){
+   const people=destination==='people';
+   return Object.entries(names).filter(([k])=>['members','groups','service'].includes(k)===people)
+    .map(([key,label])=>button(label,people?'cal':'destination',(people?'tab|':'7|schedule|')+key,enabled&&key===tab?(people?'selected':'current'):'')).join('');
  }
  function render(destination){
-   let html='<div class="cal-editor">'+Object.entries(names).filter(([k])=>!destination||(['members','groups','service'].includes(k)===(destination==='people'))).map(([key,label])=>button(label,'cal','tab|'+key,key===tab?'selected':'')).join('');
+   let html='<div class="cal-editor">'+(destination==='people'?navigation(destination):'');
    if(tab==='groups')return html+groupTable()+'</div>';
    if(tab==='members')return html+memberTable()+'</div>';
    if(tab==='preview')return html+preview()+'</div>';
@@ -142,7 +147,7 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
  }
  function collect(form){
    const data=new FormData(form),get=k=>data.get('cal-'+k);
-   if(tab==='preview'){month=get('month');eid=get('employee');return;}
+   if(tab==='preview'){month=get('month');eid=get('employee')||eid;return;}
    if(tab==='groups'){
      groups.forEach((g,i)=>{
        g.name=get('groupName'+i).trim();
@@ -224,8 +229,15 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
     case 'shift':row.week[value].push(['','','school']);break;
     case 'drop':{const [i,j]=value.split(':');row.week[i].splice(j,1);break;}
     case 'view':eid=value;result=await check();break;
-    case 'check':result=await check();break;
+    case 'check':{
+      result=await check();
+      const covered=result.rows.filter(x=>(x.covered??x.work)>0);
+      if(covered.length&&!covered.some(x=>x.id===eid)){
+        eid=covered[0].id;result=await check();
+      }
+      break;
+    }
    }
  }
- return {render,collect,act,check};
+ return {render,collect,act,check,navigation,current:()=>tab};
 };

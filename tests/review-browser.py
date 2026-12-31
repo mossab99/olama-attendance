@@ -21,9 +21,9 @@ with sync_playwright() as play:
  const queue=[{...person,type:'correction',reason:'مراجعة',day:today,id:12,key:'0-in',effective:now,status:'pending',actions:['approved','rejected']}];
  const alert={group:'g',name:'المعلمون',day:today,missing:10,required:10,none:[person],failed:[],suggestOutage:false};
  const outage={...person,eid:'002',name:'اختبار العطل',stage:'open',canDecide:true,attempts:[{stamp:now,outcome:'timeout',ref:88}],groups:{g:'المعلمون'},row:{...row,calendar:{notice:'outage'}}};
- const replies={
+ const replies={calendarPreview:{rows:[{id:'001',work:1,gaps:[]},{id:'003',work:0,covered:2,gaps:[]},{id:'002',work:0,gaps:['2027-02-01']}],detail:{'2027-02-01':{type:'work',name:'test',shifts:[]}}},
  state:{caps:'self view review leave manage_browsers transport configure manage_sites manage_schedules audit prepare'.split(' '),now,person,today,day:row,history:[row],week:Array(7).fill(row),balance:{},requests:[],device:'approved',eligible:true},
- settings:{reviewStart:today,version:1,calendar:[],staff:[person],campus:{lat:0,lng:0},settings:{calendarRules:{groups:[{id:'g',name:'المعلمون',staff:['001']}]},mode:'active',validity:365,late:10,early:10,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}},
+ settings:{reviewStart:today,version:1,calendar:[],staff:[person,{...person,eid:'002'},{...person,eid:'003'}],campus:{lat:0,lng:0},settings:{calendarRules:{groups:[{id:'g',name:'المعلمون',staff:['001']}]},mode:'active',validity:365,late:10,early:10,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}},
  monitor:{alerts:[alert],staff:[outage,{...person,stage:'open',row,history:[row],groups:{g:'المعلمون'}}],devices:[],queue,board:[],issues:[],accounts:[],audit:[],digest:{leave:[]},due:1,arrived:1,cutoff:now},
  monthSummary:{'001':{required:1,worked:1,leave:0,absent:0,late:100,away:0,open:0,days:['present']}},exceptions:{open:[{...person,subject:'absence',day:today},{...person,eid:'004',name:'مراجعة فردية',subject:'absence',day:today}],decided:[],alerts:[alert]},draft:{revision:1}};
  window.oaPortal={admin:true,url:'/',language:'ar',portal:'/'};
@@ -40,13 +40,26 @@ with sync_playwright() as play:
  try:
   click('tab','settings')
   snap('overview')
-  for val in ['7|people','7|schedule','1|schedule','2|schedule','5|leaves','0|punch','3|punch','4|reports','6|reports','9|overview']:
+  for val in ['7|people','7|schedule','2|schedule','5|leaves','0|punch','3|punch','4|reports','6|reports','9|overview']:
    click('destination',val)
    assert p.locator('#changes').inner_text()=='0',val
    if val=='7|people':
     for tab in ['members','service','groups']:click('cal','tab|'+tab)
    if val=='7|schedule':
-    for tab in ['types','templates','holidays','duties','preview']:click('cal','tab|'+tab)
+    assert 'جداول مباشرة سابقة' not in p.locator('#oa').inner_text()
+    assert p.locator('.oa-sub [data-value="7|schedule|templates"]').count()==1
+    for tab in ['types','templates','holidays','duties','preview']:
+     click('destination','7|schedule|'+tab)
+     assert not p.locator('.year-track').count()
+    click('cal','check|')
+    assert 'موظفون بلا تغطية' not in p.locator('#oa').inner_text()
+    assert not p.locator('[name=cal-employee] option[value="002"]').count()
+    assert p.locator('.cal-grid').count()==1
+    p.locator('[name=cal-employee]').select_option('003')
+    assert '003' in p.locator('.cal-editor h3').inner_text()
+    p.set_viewport_size({'width':360,'height':780})
+    snap('schedule-mobile')
+    p.set_viewport_size({'width':1280,'height':850})
    if val=='5|leaves':
     for tab in ['general','types','permits','policies','people','preview']:click('leave','tab|'+tab)
    if val=='0|punch':
