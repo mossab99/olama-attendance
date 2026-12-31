@@ -1031,7 +1031,7 @@ root.onclick=ev=>{
  }
  case 'draft':{
    collect();const r=await api('draft',{settings:model,version:settings.version,revision:settings.revision||0});
-   settings.revision=r.revision;root.querySelector('#feedback').textContent='تم حفظ المسودة دون تغيير الدوام المنشور';return;
+   settings.revision=r.revision;settings.draft=cloneSettings(model);if(panel===7)redraw();root.querySelector('#feedback').textContent='تم حفظ المسودة دون تغيير الدوام المنشور';return;
  }
  case 'publish':{
    if(model.digest?.length){
@@ -1108,7 +1108,6 @@ root.onchange=ev=>{
    issueVersion=t.value;issueFilter='all';sheetPage=0;
    root.querySelector('.body').innerHTML=monitor();renderList();return;
  }
- if(page==='settings'&&panel===7&&t.name==='cal-job'){collect();redraw();return;}
  if(page==='settings'&&panel===7&&t.name==='cal-index'){
    collect();calendarEditor.act('index',t.value);redraw();return;
  }
@@ -1126,7 +1125,11 @@ root.onchange=ev=>{
  }
  if(ev.target.id==='oadate'&&ev.target.value){date=ev.target.value;sheetPage=0;run(load);}};
 root.oninput=ev=>{
- if(ev.target.id==='calSearch')root.querySelectorAll('.cal-members label').forEach(el=>el.hidden=!el.textContent.includes(ev.target.value));
+ if(ev.target.id==='calSearch'){
+   root.querySelectorAll('.cal-members tr[data-person]').forEach(el=>{
+     el.hidden=!normalizeName(el.dataset.person).includes(normalizeName(ev.target.value.trim()));
+   });
+ }
  if(ev.target.id==='personSearch')root.querySelectorAll('.people label').forEach(el=>el.hidden=!el.textContent.includes(ev.target.value));
  if(ev.target.id==='oafilter')filterReport();};
 setInterval(tick,1000);

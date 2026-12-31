@@ -32,6 +32,16 @@ $c=['mode'=>'active','scope'=>[],'pilot'=>[],'balances'=>[],'plans'=>[],'window'
         'templates'=>[['id'=>'t','name'=>'Normal','week'=>$week],['id'=>'s','name'=>'Short','week'=>$short]],
         'rules'=>[$rule,$holiday,$season],'service'=>[['eid'=>'01','from'=>'2027-01-02','to'=>'2027-01-30']]]];
 validate($c);
+$empty=$c;$empty['mode']='off';
+$empty['calendarRules']['groups'][0]['staff']=[];
+validate($empty);
+$removed=$empty;
+$removed['calendarRules']['groups']=$removed['calendarRules']['rules']=[];
+denied(fn()=>guardCalendarGroups($c,$removed));
+guardCalendarGroups($c,$empty);
+guardCalendarGroups($empty,$removed);
+$removed['calendarRules']['rules']=[$rule];
+denied(fn()=>guardCalendarGroups($empty,$removed));
 if(in_array('--preview',$argv,true)){
     $body=json_decode(stream_get_contents(STDIN),true);
     validate($body['settings']);

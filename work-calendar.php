@@ -4,6 +4,25 @@ defined('ABSPATH') || exit;
 
 // Membership is materialized when HR accepts title matches, never read from a live
 // directory while resolving historical dates. Each rule overrides a whole day.
+function guardCalendarGroups($previous,$next){
+    $groups=$next['calendarRules']['groups']??[];
+    check(is_array($groups),'تعريف المجموعات غير صالح');
+    $ids=[];$names=[];
+    foreach($groups as $g){
+        $id=$g['id']??null;
+        $name=trim((string)($g['name']??''));
+        check(is_string($id)&&$id!==''&&!isset($ids[$id])&&$name!==''&&!isset($names[$name]),'أدخل اسم مجموعة جديداً وغير مكرر');
+        check(is_array($g['staff']??null),'راجع أعضاء المجموعة');
+        $names[$name]=$ids[$id]=true;
+    }
+    foreach($previous['calendarRules']['groups']??[] as $g){
+        if(!empty($g['staff']))check(isset($ids[$g['id']]),'لا يمكن حذف مجموعة مرتبطة بموظفين. احفظ فك الربط أولاً.',409);
+    }
+    foreach($next['calendarRules']['rules']??[] as $rule){
+        if(!empty($rule['group']))check(isset($ids[$rule['group']]),'المجموعة مرتبطة بتكليف');
+    }
+}
+
 function validatedCalendarPlans($c){
     $cal=$c['calendarRules']??[];
     check(is_array($cal));
@@ -22,7 +41,7 @@ function validatedCalendarPlans($c){
         $id=$item['id'];
         check(is_string($id)&&preg_match('/^[a-z0-9_-]{1,60}$/iD',$id)&&is_string($item['name'])&&trim($item['name'])!=='','أكمل أسماء المجموعات والنماذج');
         if($list==='groups'){
-            check(!isset($groups[$id])&&is_array($item['staff'])&&$item['staff'],'مجموعة مكررة أو فارغة');
+            check(!isset($groups[$id])&&is_array($item['staff']),'مجموعة مكررة أو غير صالحة');
             foreach($item['staff'] as $eid)check(is_string($eid)&&isset(roster()[$eid]),'راجع أعضاء المجموعة');
             $groups[$id]=$item['staff'];
         }else{
@@ -52,7 +71,7 @@ function validatedCalendarPlans($c){
         check(in_array($kind,['weekly','season','holiday','exception'],true)&&is_string($r['name'])&&trim($r['name'])!=='','أدخل اسم التكليف أو العطلة');
         check(is_int($r['priority'])&&abs($r['priority'])<=9999,'راجع الأولوية');
         $staff=$groups[$r['group']]??null;
-        check($staff,'مجموعة غير موجودة');
+        check($staff!==null,'مجموعة غير موجودة');
         $template=$templates[$r['template']??'']??null;
         check($kind==='holiday'||$template,'اختر نموذج الدوام');
         check(dateOK($r['from'])<=dateOK($r['to']),'راجع تواريخ التكليف');

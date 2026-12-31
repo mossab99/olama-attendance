@@ -300,6 +300,7 @@ function dispatch($op,$p){
         $settings=$p['settings']??null;
         if(is_array($settings))unset($settings['_version'],$settings['_published']);
         check(is_array($settings)&&strlen(wp_json_encode($settings))<1000000);
+        guardCalendarGroups($draft['settings']??$c,$settings);
         validateClockTolerance($settings);
         $settings['clockTolerance']??=120;
         if(isset($settings['sites']['school'])){
