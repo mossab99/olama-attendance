@@ -1,4 +1,4 @@
-window.OlamaSettings=function({appearance=()=>"",root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale}){
+window.OlamaSettings=function({sidebar=links=>links,root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale}){
 
 let model, panel=0, selectedPlan=0, scopeUser='';
 let calendarEditor, leaveEditor;
@@ -185,9 +185,9 @@ function setup(){
  const sub=destination==='schedule'?'<div class="oa-sub oa-schedule-tabs">'+
    button('التقويم','destination','7|schedule',panel===7&&calendarEditor.current()==='year'?'current':'')+
    calendarEditor.navigation(destination,panel===7)+button('سياسات الدوام','destination','2|schedule',panel===2?'current':'')+'</div>':current?.[2].length>1?'<div class="oa-sub">'+current[2].map(i=>button(sections[i],'destination',i+'|'+destination,panel===i?'current':'')).join('')+'</div>':'';
- return '<div class="workspace oa-settings"><aside>'+nav+appearance()+'</aside><section><h2>'+esc(current?.[1]||sections[panel])+'</h2>'+sub+
+ return '<div class="workspace oa-settings">'+sidebar('<div class="mlinks">'+nav+'</div>')+'<section><div class="oa-head"><h2>'+esc(current?.[1]||sections[panel])+'</h2><div class="oa-save"><span>الإصدار '+esc(settings.version)+' · <b id="changes">'+changeCount()+'</b> حقول غير منشورة</span>'+button('حفظ مسودة','draft')+button('مراجعة ونشر','panel',8,'save')+'</div></div>'+sub+
  '<form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة محفوظة':'')+'</p>'+
- '<div class="oa-save"><span>الإصدار '+esc(settings.version)+' · <b id="changes">'+changeCount()+'</b> حقول غير منشورة</span>'+button('حفظ مسودة','draft')+button('مراجعة ونشر','panel',8,'save')+'</div></section></div>';
+ '</section></div>';
 }
 function redraw(){
  root.querySelector('.body').innerHTML=setup();

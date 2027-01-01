@@ -42,6 +42,12 @@ const button=(text,op,data='',cls='')=>'<button type="button" class="'+cls+'" da
 const input=(label,name,type='text',value='',more='')=>'<label>'+label+'<input required name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+more+'></label>';
 const choose=(label,name,vals)=>'<label>'+label+'<select required name="'+name+'">'+vals.map(v=>'<option value="'+esc(v)+'">'+L(v)+'</option>').join('')+'</select></label>';
 const card=s=>'<section>'+s+'</section>';
+let allowedTabs=[];
+function sidebar(links){
+ const tabsHtml=allowedTabs.map(k=>button(ui(tabs[k][0]),'tab',k,page===k?'selected':'')).join('');
+ return '<aside class="oa-side"><strong>'+icon('school')+ui('علماء المستقبل')+'</strong><nav>'+tabsHtml+'</nav>'+links+
+   '<footer>'+appearance()+'<a href="'+esc(oaPortal.portal)+'" target="_blank" rel="noopener">'+ui('فتح بوابة دوامي')+' ↗</a></footer></aside>';
+}
 let state,page=oaPortal.admin?'monitor':'home',date,report,settings,busy=false,offset=0;
 const has=k=>state.caps.includes(k);
 const tabs={home:['دوامي','home'],history:['السجل','clock'],requests:['طلباتي','file'],account:['حسابي','user'],monitor:['المتابعة','calendar'],settings:['الإعدادات','pen']};
@@ -582,10 +588,9 @@ function monitor(){
  const counts=daily?staff.map(u=>flags(u.row)):[];
  const rate=report.due?Math.round(report.arrived*100/report.due):null;
  const metrics=[['present','سجّل الحضور','green'],['missing','دخول غير مسجّل','red'],['late','تأخر بعد السماح','amber'],['leave','إجازة','purple']];
- return `<div class="monitor">
- <div class="mbar"><h2>${heading}</h2><div class="mtools">${datePicker()}${button('تحديث','reload')}</div></div>
- <div class="oa-ops"><div class="mlinks">${nav(primary,parent(area))}</div>
- <div class="oa-content">${secondary.length>1?'<div class="oa-sub">'+nav(secondary,area)+'</div>':''}${urgent&&has('transport')&&area!=='board'?button('جولات تحتاج إلى متابعة فورية · '+urgent,'area','board','urgent'):''}
+ return `<div class="oa-ops">${sidebar('<div class="mlinks">'+nav(primary,parent(area))+'</div>')}
+ <div class="monitor oa-content"><div class="mbar"><h2>${heading}</h2><div class="mtools">${datePicker()}${button('تحديث','reload')}</div></div>
+ <div>${secondary.length>1?'<div class="oa-sub">'+nav(secondary,area)+'</div>':''}${urgent&&has('transport')&&area!=='board'?button('جولات تحتاج إلى متابعة فورية · '+urgent,'area','board','urgent'):''}
  ${daily?`<div class="mstats"><div class="mrate"><span>نسبة الحضور</span><strong>${rate===null?'—':rate+'%'}</strong><progress max="100" value="${rate||0}"></progress><small>${rate===null?'لا يوجد دوام مستحق':report.arrived+tr(' من أصل ',' of ')+report.due+tr(' حتى الآن',' so far')}</small></div>${metrics.map(([id,label,color])=>button('<span>'+label+'</span><strong>'+counts.filter(f=>f[id]).length+'</strong><small>عرض الأسماء ←</small>','metric',id,color)).join('')}</div>`:''}
  ${area==='issues'?issueMetrics():''}
  <div class="mpanel${area==='queue'?' q-panel':''}">${area==='queue'?queueControls():`<div class="mbar">
@@ -733,8 +738,9 @@ async function load(){
  if(!oaPortal.admin&&!state.person&&page==='home'){
   root.innerHTML=card('<h2>بوابة دوامي</h2><p>يتطلب التسجيل حساب موظف نشط مرتبطاً بدليل الموظفين مع صلاحية دوامي. راجع مسؤول الحسابات.</p>'+(available.length?button('الانتقال إلى الإدارة','tab',available[0]):'')+button('تسجيل الخروج','logout'));return;
  }
+ allowedTabs=available;
  if(!available.includes(page))page=oaPortal.admin&&available.includes('settings')?'settings':available[0];
- if(page==='settings'){settings=await api('settings');editor=window.OlamaSettings({appearance,root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale});}
+ if(page==='settings'){settings=await api('settings');editor=window.OlamaSettings({sidebar,root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale});}
  nameLeaves(state.balance);
  if(page==='monitor'){
    await refreshMonitor();
@@ -744,7 +750,8 @@ async function load(){
  }
  const contents={home,settings:()=>editor.setup(),monitor,history:()=>datePicker()+employee.statement(state.history,true)+month(state.history),requests:()=>datePicker()+(state.notices||[]).map(n=>card(esc(n.day)+' · '+esc(ui(n.text))+' '+L(n.status))).join('')+button('طلب وقت إضافي','form','overtime')+state.requests.map(r=>req(r)).join(''),account:()=>appearance()+card('<h2>'+esc(state.person.name)+'</h2>'+tr('متصفح ','Browser ')+L(state.device)+' '+esc(state.code)+' '+requestNumber(state.browserRef)+'<h3>رصيد الإجازات</h3>'+leaveSummary()+button('حركات الرصيد','ledger',state.person.eid)+balances(state.balance)+'<p>نطلب موقعك عند التسجيل المدرسي فقط. يحتفظ المسؤولون المخولون بنتيجة التحقق، دون إحداثياتك. يمكنك طلب تصحيح عند تعذر التسجيل.</p>'+button('تسجيل الخروج','logout'))};
  root.className=['settings','monitor'].includes(page)?'wide':'';
- root.innerHTML='<header><b>'+icon('school')+' علماء المستقبل</b>'+(state.person&&!root.className?'<span class="avatar">'+esc(state.person.name[0])+'</span>':'')+(root.className==='wide'?'<a class="stafflink" href="'+esc(oaPortal.portal)+'" target="_blank" rel="noopener">فتح بوابة دوامي ↗</a>':'')+(state.person?button(icon('bell')+'<span class="sr">الطلبات</span>','tab','requests'):'')+'</header><div class="body">'+(contents[page]?.()||'لا توجد صلاحية عرض')+'</div><nav>'+available.map(k=>button(icon(tabs[k][1])+tabs[k][0],'tab',k,page===k?'selected':'')).join('')+'</nav>';
+ if(root.className==='wide')root.innerHTML='<div class="body">'+contents[page]()+'</div>';
+ else root.innerHTML='<header><b>'+icon('school')+' علماء المستقبل</b>'+(state.person&&!root.className?'<span class="avatar">'+esc(state.person.name[0])+'</span>':'')+(root.className==='wide'?'<a class="stafflink" href="'+esc(oaPortal.portal)+'" target="_blank" rel="noopener">فتح بوابة دوامي ↗</a>':'')+(state.person?button(icon('bell')+'<span class="sr">الطلبات</span>','tab','requests'):'')+'</header><div class="body">'+(contents[page]?.()||'لا توجد صلاحية عرض')+'</div><nav>'+available.map(k=>button(icon(tabs[k][1])+tabs[k][0],'tab',k,page===k?'selected':'')).join('')+'</nav>';
  if(page==='home'){showFailure();phone.connection();}
  if(page==='monitor')renderList();
  if(page==='settings')editor.mounted();
