@@ -24,3 +24,22 @@ test('completed day shows a fixed duration',()=>{
 for(const status of ['scheduled','awaiting','gap','leave','holiday','rest','incomplete','absent','excused','conflict','inactive']){
  test(status+' retains the original server-controlled action',()=>assert.equal(face(status),'server message'));
 }
+
+test('week and calendar use personal rest days without changing totals',()=>{
+ const week=Array.from({length:7},(_,i)=>({d:'2027-01-0'+(i+3),slots:[],status:i>=5?'rest':'scheduled',pay:{unpaid:1}}));
+ const visible=()=>dashboard.visible(week).map(x=>x.d).join(',');
+ const before=dashboard.statement(week);
+ assert.match(dashboard.matrix(week,[],x=>x.status),/--days:5/);
+ assert.equal(dashboard.visible(week).length,5);
+ week[5]={...week[5],status:'holiday',restDay:true};
+ assert.ok(!visible().includes('01-08'));
+ week[6]={...week[6],status:'scheduled',restDay:true,slots:[slot]};
+ assert.ok(visible().includes('01-09'));
+ week[2].restDay=true;
+ assert.ok(!visible().includes('01-05'));
+ assert.equal(dashboard.visible(week,[{day:week[2].d}]).length,6);
+ week[5].events={'0-in':123};
+ assert.ok(visible().includes('01-08'));
+ week[6].slots=[];
+ assert.equal(dashboard.statement(week),before);
+});

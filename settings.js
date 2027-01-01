@@ -288,7 +288,7 @@ function change(t){
  if(panel===5&&leaveEditor.redraws(t.name)){
    leaveEditor.change(t,root.querySelector('#oaeditor'),formValues(root.querySelector('#oaeditor'))!==signature);redraw();return;
  }
- if(panel===7&&(t.name.startsWith('cal-audience')||/^cal-kind\d+$/.test(t.name))){collect();redraw();return;}
+ if(panel===7&&t.closest('.cal-duty')){calendarEditor.refreshListing(root.querySelector('#oaeditor'));return;}
  if(panel===7&&t.name.startsWith('cal-off')){collect();redraw();return;}
  if(panel===7&&t.name==='cal-index'){
    collect();calendarEditor.act('index',t.value);redraw();return;

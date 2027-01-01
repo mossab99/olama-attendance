@@ -104,9 +104,9 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
      const templates=rules.templates.filter(t=>t.week?.[d]&&(!t.from||t.from<=iso)&&(!t.to||iso<=t.to));
      const off=templates.length?templates.every(t=>!t.week[d].length):d>=5;
      const matches=rules.holidays.filter(h=>h.from<=iso&&iso<=h.to);
-     const kind=matches.some(h=>h.kind!=='season')?'official':matches.length?'season':off?'off':'';
+     const kind=matches.some(h=>h.kind!=='season')?'official':off?'off':matches.length?'season':'';
      const label=ui(({official:'رسمية',season:'مرصودة',off:'راحة'})[kind]||'');
-     cells.push('<div class="cal-'+kind+'">'+ui(days[d])+'<b>'+date.getUTCDate()+'</b>'+label+'</div>');
+     cells.push('<div class="cal-'+kind+'">'+tr(['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'][d],['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d])+'<b>'+date.getUTCDate()+'</b>'+label+'</div>');
    }
    return '<div class="line">'+btn(ui('السابق'),'shiftMonth',-1)+'<bdi>'+stripMonth+'</bdi>'+btn(ui('التالي'),'shiftMonth',1)+'</div><div class="cal-strip">'+cells.join('')+'</div>';
  }
@@ -127,11 +127,11 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
    const duty=tab==='duties',dated=tab!=='types';
    const targets=[['','اختر المجموعة أو الموظف'],...groups.map(g=>['g:'+g.id,'مجموعة · '+g.name]),...employees.map(([id,name])=>['e:'+id,'موظف · '+name])];
    const heading=duty?'يحوّل يوم الراحة أو العطلة إلى دوام رسمي ضمن المدة المحددة. يظل يوم العمل العادي كما هو.':dated?'تسري هذه العطل على دوام الموظفين ولا تغيّر تقويم الطلبة.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
-   const top='<p>'+heading+'</p>'+btn('+ إضافة '+labels[tab],'add');
+   const top='<p>'+ui(heading)+'</p>'+btn(tr('+ إضافة ','+ Add ')+ui(labels[tab]),'add');
    if(dated){
      const panels=rules[tab].map((r,i)=>{
        const dates=field(ui('من تاريخ'),'from'+i,r.from,'date')+field(ui('إلى تاريخ'),'to'+i,r.to,'date');
-       const target=select(ui('المكلّف'),'target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group);
+       const target=duty?select(ui('المكلّف'),'target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group):'';
        const options=['official','season'].map(k=>'<label><input type="radio" name="cal-kind'+i+'" value="'+k+'" '+((r.kind||'official')===k?'checked':'')+'>'+ui(k==='official'?'رسمية: لا تُخصم من رصيد أحد':'مرصودة: تُحتسب من استحقاق المعلمين والسائقين')+'</label>').join('');
        const audience=groups.map((g,j)=>'<label><input type="checkbox" name="cal-audience'+i+'-'+j+'" '+(r.groups?.includes(g.id)?'checked':'')+'>'+esc(g.name)+'</label>').join('');
        return '<div class="cal-duty" '+(i===index?'':'hidden')+'>'+field(ui(duty?'اسم التكليف':'اسم العطلة'),'name'+i,r.name)+dates+
@@ -275,5 +275,19 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
     }
    }
  }
- return {render,collect,act,check,navigation,current:()=>tab};
+ // Refresh the summary without replacing active fields or losing focus.
+ function refreshListing(form){
+   if(!['holidays','duties'].includes(tab))return;
+   const list=form.querySelector('.cal-split>div');
+   if(!list)return;
+   const fresh=document.createElement('div');
+   fresh.innerHTML=listing(tab==='duties');
+   const cells=fresh.querySelectorAll('tr[aria-selected=true] td');
+   list.querySelectorAll('tr[aria-selected=true] td:not(:last-child)').forEach((cell,i)=>cell.innerHTML=cells[i].innerHTML);
+   if(tab==='holidays'){
+     fresh.innerHTML=strip();
+     form.querySelector('.cal-strip').innerHTML=fresh.querySelector('.cal-strip').innerHTML;
+   }
+ }
+ return {render,collect,act,check,navigation,refreshListing,current:()=>tab};
 };

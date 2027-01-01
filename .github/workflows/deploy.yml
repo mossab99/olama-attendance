@@ -31,7 +31,7 @@ jobs:
           node --check portal.js
           node --check dashboard.js
           git archive --format=tar.gz -o "$RUNNER_TEMP/attendance.tar.gz" HEAD -- \
-            '*.php' '*.js' '*.css' '*.svg' '*.woff2' '*.md' ':!tests/**' ':!.github/**'
+            '*.php' '*.js' '*.css' '*.svg' '*.woff2' '*.md' ':!tests/**' ':!.github/**' ':!CODEX-HANDOFF.md'
 
       - name: Install the checked commit via SSH
         shell: bash

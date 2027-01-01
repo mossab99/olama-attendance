@@ -413,7 +413,7 @@
    var value=stamp?format(stamp):waiting?duration(next.opens-view.now):format(view.now);
    return '<div class="oa-face '+tone+'"><span class="oa-chip">'+(stamp?'✓ ':'')+title+'</span>'+
     (stamp?'<bdi class="oa-big" dir="ltr">'+esc(value)+'</bdi><div>'+sub+'</div>':
-    waiting?'<bdi class="oa-big" dir="ltr" data-opens="'+Number(next.opens)+'">'+value+'</bdi>':'<time dir="ltr">'+esc(value)+'</time>')+
+    waiting?'<bdi class="oa-big" dir="ltr" data-opens="'+Number(next.opens)+'">'+value+'</bdi>':'')+
     (schedule?'<div class="oa-schedule">'+tr('المقرر ','Scheduled ')+'<bdi dir="ltr">'+esc(schedule)+'</bdi></div>':'')+'</div>';
  }
  function waiting(text){
@@ -493,6 +493,12 @@
      }
      return stamp?new Date((stamp+(state.day.offset||0))*1000).toISOString().slice(11,16):'';
    }
+   function stampTime(stamp){
+     if(!stamp)return '—';
+     var seconds=(Math.floor(stamp)+(state.day.offset||0)+86400)%86400;
+     function two(n){return ('0'+Math.floor(n)).slice(-2);}
+     return two(seconds/3600)+':'+two(seconds/60%60)+':'+two(seconds%60);
+   }
    function render(){
      var html='<header><b>'+tr('دوامي','Attendance')+'</b><small>'+liteLabel+'</small></header><div class="body">';
      html+=notices();
@@ -502,6 +508,7 @@
        html+='<div class="line"><b>'+esc(state.person.name)+'</b><bdi>'+esc(r.d)+'</bdi></div>';
        var active=state.eligible&&state.device==='approved'&&!r.conflict&&!r.leave&&r.slots.length;
        html+='<section class="oa-stage'+(active?' hero oa-main'+face(state,localTime,true):'')+'">'+(active?face(state,localTime):'');
+       html+='<div class="lite-clock">'+tr('ساعة الختم','Punch clock')+'<time dir="ltr">'+stampTime(state.now)+'</time></div>';
        if(!state.eligible)html+=tr('التسجيل غير مفعّل','Attendance disabled');
        else if(state.device==='pending'){
          html+='<b>'+tr('رمز المطابقة','Matching code')+'</b><div class="oa-code" dir="ltr">'+esc(state.code)+'</div>'+
@@ -619,7 +626,7 @@
      if(!state||!state.day||busy||d.hidden||!root.querySelector||d.getElementById('oa-check')||root.querySelector('dialog'))return;
      var now=state.now+Math.floor((Date.now()-loaded)/1000);
      var clock=root.querySelector('time'),counter=root.querySelector('[data-opens]'),live=root.querySelector('[data-start]');
-     if(clock)clock.textContent=localTime(now);
+     if(clock)clock.textContent=stampTime(now);
      if(live)live.textContent=duration(now-Number(live.getAttribute('data-start')));
      if(counter){
        var left=Number(counter.getAttribute('data-opens'))-now;

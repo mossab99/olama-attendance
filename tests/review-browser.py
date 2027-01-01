@@ -13,7 +13,15 @@ with sync_playwright() as play:
   errors.append(d.message)
   d.dismiss()
  p.on('dialog',handle)
- p.set_content('<meta charset="utf-8"><main id="oa" dir="rtl"></main>')
+ gallery='--gallery' in sys.argv
+ def route(r):
+  name=r.request.url.split('/')[-1]
+  if name.endswith('.woff2') and name.startswith('plex-'):
+   r.fulfill(path=Path(name),content_type='font/woff2')
+  else:r.fulfill(body='<body style="margin:0"></body>',content_type='text/html')
+ p.route('**/*',route)
+ p.goto('https://dawami.test/')
+ p.set_content('<!doctype html><meta charset="utf-8"><style>body{margin:0}</style><main id="oa" dir="rtl"></main>')
  for f in ['calendar-editor','portal']: p.add_style_tag(path=f+'.css')
  p.evaluate("""()=>{
  const person={eid:'001',uid:3,name:'موظف تجريبي'},today='2027-02-02',now=1801551600;
@@ -26,6 +34,7 @@ with sync_playwright() as play:
  settings:{reviewStart:today,version:1,calendar:[],staff:[person,{...person,eid:'002'},{...person,eid:'003'}],campus:{lat:0,lng:0},settings:{calendarRules:{groups:[{id:'g',name:'المعلمون',staff:['001']}]},mode:'active',validity:365,late:10,early:10,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}},
  monitor:{alerts:[alert],staff:[outage,{...person,stage:'open',row,history:[row],groups:{g:'المعلمون'}}],devices:[],queue,board:[],issues:[],accounts:[],audit:[],digest:{leave:[]},due:1,arrived:1,cutoff:now},
  monthSummary:{'001':{required:1,worked:1,leave:0,absent:0,late:100,away:0,open:0,days:['present']}},exceptions:{open:[{...person,subject:'absence',day:today},{...person,eid:'004',name:'مراجعة فردية',subject:'absence',day:today}],decided:[],alerts:[alert]},draft:{revision:1}};
+ window.fixture=replies;
  window.oaPortal={admin:true,url:'/',language:'ar',portal:'/'};
  window.oaPhone={request:(path,data,cb)=>cb(null,replies[path.split('?')[0]]),connection(){},modeLink:()=>'',notices:()=>'',face:(view,f,style)=>style?' oa-on':'',duration:()=>''}
  }""")
@@ -34,12 +43,33 @@ with sync_playwright() as play:
   selector=f'button[data-op="{op}"]'+(f'[data-value="{val}"]' if val else '')
   p.locator(selector).first.click()
   if errors:raise Exception(errors)
+ def gallery_shots(name):
+  if not gallery:return
+  for theme in ('day','night'):
+   for width in (360,390,768,1440):
+    p.set_viewport_size(dict(width=width,height=900))
+    p.evaluate('''theme=>{
+      const root=document.querySelector('#oa');
+      root.dataset.theme=theme;root.style.colorScheme=theme==='night'?'dark':'light';
+      document.body.style.background=getComputedStyle(root).backgroundColor;
+      window.scrollTo(0,0);
+    }''',theme)
+    p.evaluate('document.fonts.ready')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),(name,width)
+    height=p.evaluate('Math.max(900,document.documentElement.scrollHeight)')
+    p.set_viewport_size(dict(width=width,height=height))
+    p.screenshot(path=lab/f'{name}-{theme}-{width}.png')
+  p.set_viewport_size(dict(width=1280,height=850))
  def snap(name):
+  if name in ['overview','holidays','today','requests']:gallery_shots(name)
   p.screenshot(path=lab/(name+'.png'))
   assert p.evaluate('document.body.scrollWidth<=innerWidth'),name
  try:
   click('tab','settings')
   snap('overview')
+  click('theme')
+  assert p.evaluate("localStorage.getItem('oa-theme')===document.querySelector('#oa').dataset.theme")
+  click('theme')
   for val in ['7|people','7|schedule','2|schedule','5|leaves','0|punch','3|punch','4|reports','6|reports','9|overview']:
    click('destination',val)
    assert p.locator('#changes').inner_text()=='0',val
@@ -81,13 +111,22 @@ with sync_playwright() as play:
   previous=rows()
   p.locator('[name=cal-name1]').fill('عطلة الشتاء')
   p.locator('[name=cal-kind1][value=season]').check()
+  assert p.locator('.cal-duty:not([hidden]) .warn').is_visible()
   p.locator('[name=cal-audience1-0]').check()
+  assert not p.locator('.cal-duty:not([hidden]) .warn').is_visible()
   click('cal','index|0')
   current=rows()
   assert [x for x in previous if '1' not in x[0]]==[x for x in current if '1' not in x[0]]
   assert dict(current)['cal-name1']=='عطلة الشتاء' and dict(current)['cal-kind1']=='season'
   assert len(p.locator('.cal-duty[hidden]').all())==2
   snap('holidays')
+  click('destination','7|schedule|duties')
+  for i in range(2):
+   click('cal','add|')
+   p.locator(f'[name=cal-name{i}]').fill(f'Duty {i}')
+   p.locator(f'[name=cal-target{i}]').select_option('g:g')
+  click('cal','index|0')
+  assert dict(rows())['cal-name1']=='Duty 1' and dict(rows())['cal-target1']=='g:g'
   click('destination','5|leaves')
   click('leave','tab|policies')
   click('leave','addPolicy|fixed')
@@ -126,8 +165,13 @@ with sync_playwright() as play:
   snap('inbox')
   assert p.locator('[data-op=verdict]').count()==2
   assert 'مراجعة فردية' in p.locator('.inbox-table').inner_text()
+  click('area','queue')
+  snap('requests')
   click('area','profiles')
   click('staffInfo','001')
+  click('preview','001')
+  assert p.locator('.preview[inert] button[data-op=punch]:disabled').count()==1
+  assert p.locator('.preview .stamp-clock').inner_text().count(':')==2
   click('dismiss')
   p.set_viewport_size({'width':360,'height':780})
   click('area','today')
@@ -136,6 +180,9 @@ with sync_playwright() as play:
   snap('phone')
   click('tab','history')
   snap('history')
+  if gallery:
+   from theme_gallery import employee_gallery
+   employee_gallery(p,b,lab,click,gallery_shots,route)
   assert not errors,errors
   print("PASS settings, alerts, selective credits, mobile and desktop")
  finally:

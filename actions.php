@@ -300,12 +300,41 @@ function calendarInfo(){
     return $years;
 }
 const CAMPUS=['lat'=>31.941411970560566,'lng'=>36.00130759685276];
+// Enable only after confirming the provider's terms for this installation.
+const WEATHER_ENABLED=false;
+function campusWeather(bool $enabled=WEATHER_ENABLED){
+    if(!$enabled)return [];
+    $key='oa_campus_weather';
+    $cached=get_transient($key);
+    if(is_array($cached)&&(!$cached||($cached['at']??0)>=time()-7200))return $cached;
+    $result=[];
+    $url='https://api.open-meteo.com/v1/forecast?'.http_build_query([
+        'latitude'=>CAMPUS['lat'],'longitude'=>CAMPUS['lng'],
+        'current'=>'temperature_2m,weather_code','timeformat'=>'unixtime'
+    ]);
+    $reply=wp_remote_get($url,['timeout'=>3,'redirection'=>0]);
+    if(!is_wp_error($reply)&&wp_remote_retrieve_response_code($reply)===200){
+        $row=json_decode(wp_remote_retrieve_body($reply),true)['current']??[];
+        $at=$row['time']??null;$temp=$row['temperature_2m']??null;$code=$row['weather_code']??null;
+        if(is_int($at)&&$at>=time()-7200&&$at<=time()+60&&is_int($code)&&
+            (is_int($temp)||is_float($temp))&&$temp>=-100&&$temp<=70){
+            foreach([[0,1,'clear'],[2,3,'cloudy'],[45,48,'fog'],[51,67,'rain'],[80,82,'rain'],
+                [71,77,'snow'],[85,86,'snow'],[95,99,'thunderstorm']] as [$min,$max,$kind]){
+                if($code>=$min&&$code<=$max){$result=compact('kind','temp','at');break;}
+            }
+        }
+    }
+    set_transient($key,$result,$result?1800:600);
+    return $result;
+}
+
 function dispatch($op,$p){
     $GLOBALS['oaRead']=[];
     $c=config();$uid=get_current_user_id();
     $self=actor();
     $me=(string)($self->employee_id??'');
     $d=dateOK($p['day']??today());
+    if($op==='weather'){allow($self&&can('self'));return campusWeather();}
     if($op==='readiness'){
         allow($self&&can('self'));
         // A short-lived probe exercises the same cookie policy without touching approval.
@@ -408,7 +437,7 @@ function dispatch($op,$p){
             return $state+['day'=>compact('offset')+array_intersect_key($current,array_flip(['d','actions','conflict','leave','events','nextAction','calendar','status','flags','durations','worked','missing']))+compact('slots')];
         }
         $history=[];
-        if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date);
+        if(isset($p['month']))foreach(monthDays($d) as $date)$history[]=day($c,$me,$date)+['restDay'=>restDay($c,$me,$date)];
         $week=[];
         if(isset($p['week'])){
             $period=period($me,$d);
@@ -420,7 +449,7 @@ function dispatch($op,$p){
             for($i=0;$i<7;$i++){
                 $date=date('Y-m-d',$start+$i*86400);
                 $one=day($c,$me,$date);
-                $week[]=array_intersect_key($one,array_flip(['d','status','worked']));
+                $week[]=array_intersect_key($one,array_flip(['d','status','worked']))+['restDay'=>restDay($c,$me,$date)];
                 if($date<today()&&!$one['pending']&&!$one['events']&&empty($one['absence'])&&!$one['leave']&&empty($one['partial'])
                     &&$one['slots']&&recordingOn($c,$me,$date)&&absenceWindowEnded($one['slots'],$c)
                     &&in_array(period($me,$date)['stage']??'open',['open','reopen'],true))$state['explain']=$date;

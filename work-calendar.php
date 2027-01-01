@@ -153,6 +153,29 @@ function calendarDate($c,$e,$d,$idx=null,$ordinary=false){
     return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']]+($type==='holiday'&&isset($best['nature'])?['kind'=>$best['nature']]:[]);
 }
 
+// Display only. Resolve a private index without exceptional work or holidays.
+function restDay($config,$employee,$date){
+    $period=period($employee,$date);
+    if(isset($period['snapshot'][$date])&&$period['stage']!=='reopen')
+        return ($period['snapshot'][$date]['status']??'')==='rest';
+    $policy=workPolicy($config,$date);
+    // Keep a separate index per published version. Never change calendarDate's cache.
+    static $display=[];
+    $version=$policy['_version']??null;
+    $idx=$display[$version]??null;
+    if($idx===null){
+        $policy['calendarRules']['duties']=[];
+        $policy['calendarRules']['rules']=array_filter($policy['calendarRules']['rules']??[],
+            fn($rule)=>$rule['kind']!=='holiday');
+        $policy['plans']=array_filter($policy['plans']??[],
+            fn($plan)=>!empty($plan['shifts'])||($plan['kind']??'')==='weekly');
+        $idx=calendarIndex($policy);
+        if($version!==null)$display[$version]=$idx;
+    }
+    $policy['calendarRules']['holidays']=[];
+    return calendarDate($policy,$employee,$date,$idx)['type']==='rest';
+}
+
 function calendarPreview($c,$d,$employee){
     $idx=calendarIndex($c);$rows=[];$detail=[];$dates=monthDays($d);
     foreach(roster() as $person){

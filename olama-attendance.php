@@ -133,8 +133,8 @@ add_action('template_redirect',function(){
     echo '</body></html>';exit;
 },0);
 add_action('rest_api_init',function(){
-    foreach(['diagnostic','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone','leavePreview','leaveReport','verdict','exceptions','monthSummary','dayNotice','outageCredit'] as $op){
-        $read=in_array($op,['readiness','state','monitor','settings','trips','ledger','rounds','exceptions','monthSummary'],true);
+    foreach(['diagnostic','weather','readiness','state','monitor','settings','ledger','rounds','enroll','browser','begin','verify','request','decide','publish','draft','calendarPreview','trips','trip','period','export','evidence','adjust','milestone','leavePreview','leaveReport','verdict','exceptions','monthSummary','dayNotice','outageCredit'] as $op){
+        $read=in_array($op,['weather','readiness','state','monitor','settings','trips','ledger','rounds','exceptions','monthSummary'],true);
         register_rest_route('olama-attendance/v1','/'.$op,[
           'methods'=>$read?'GET':'POST',
           'permission_callback'=>fn($r)=>is_user_logged_in() && wp_verify_nonce($r->get_header('X-WP-Nonce'),'wp_rest'),
