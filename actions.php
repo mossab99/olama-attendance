@@ -300,8 +300,8 @@ function calendarInfo(){
     return $years;
 }
 const CAMPUS=['lat'=>31.941411970560566,'lng'=>36.00130759685276];
-// Enable only after confirming the provider's terms for this installation.
-const WEATHER_ENABLED=false;
+// Campus weather enabled after the site owner confirmed the provider's terms.
+const WEATHER_ENABLED=true;
 function campusWeather(bool $enabled=WEATHER_ENABLED){
     if(!$enabled)return [];
     $key='oa_campus_weather';

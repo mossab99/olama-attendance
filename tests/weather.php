@@ -13,7 +13,7 @@ function wp_remote_get($url,$args){
 function is_wp_error($response){return $response===false;}
 function wp_remote_retrieve_response_code(){return 200;}
 function wp_remote_retrieve_body($response){return json_encode(['current'=>$response]);}
-expectWeather(campusWeather()===[]&&!isset($GLOBALS['ttl']));
+expectWeather(campusWeather(false)===[]&&!isset($GLOBALS['ttl']));
 foreach([false,[],['time'=>time()-7201,'weather_code'=>0,'temperature_2m'=>16]] as $reply){
     unset($cached);
     expectWeather(campusWeather(true)===[]&&$ttl===600);
@@ -21,7 +21,7 @@ foreach([false,[],['time'=>time()-7201,'weather_code'=>0,'temperature_2m'=>16]] 
 foreach([0=>'clear',3=>'cloudy',45=>'fog',82=>'rain',86=>'snow',95=>'thunderstorm'] as $code=>$kind){
     unset($cached);
     $reply=['time'=>time(),'weather_code'=>$code,'temperature_2m'=>8];
-    $value=campusWeather(true);
+    $value=campusWeather();
     expectWeather($value===['kind'=>$kind,'temp'=>8,'at'=>$reply['time']]&&$ttl===1800);
     $reply=false;
     expectWeather(campusWeather(true)===$value);
