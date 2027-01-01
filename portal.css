@@ -492,3 +492,7 @@
 
 #oa .oa-sub.oa-schedule-tabs{gap:4px}
 #oa .oa-schedule-tabs button{padding-inline:9px;white-space:nowrap}
+
+#oa #lv-error:not([hidden]){background:#fff1ef;color:#922323;padding:12px;border-inline-start:4px solid currentColor}
+#oa #oaeditor input[aria-invalid=true]{border-color:#b42318}
+#oa #oaeditor label[hidden]{display:none}

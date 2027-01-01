@@ -4,7 +4,7 @@ window.OlamaLeave=function({esc,button,selectField,api,settings,today,staff,mode
  const kinds=[['paid','مدفوعة'],['unpaid','مخصومة من الأجر'],['duty','مهمة رسمية']];
  const modes=[['temp','خروج ثم عودة'],['late','تأخر عن بداية الدوام'],['early','انصراف قبل نهاية الدوام']];
  const overs=[['block','يُرفض الطلب'],['unpaid','تُخصم من الأجر']];
- const limitNames={minutes:'أقصى مدة للمغادرة بالدقائق',daily:'العدد في اليوم',count:'العدد في الشهر',total:'مجموع الدقائق في الشهر',lead:'مهلة التقديم بالدقائق',retro:'الأثر الرجعي بالأيام'};
+ const limitNames={minutes:'أقصى مدة للمغادرة بالدقائق',daily:'الحد اليومي للعدد (0 بلا حد)',count:'الحد الشهري للعدد',total:'مجموع الدقائق في الشهر',lead:'مهلة التقديم بالدقائق',retro:'الأثر الرجعي بالأيام'};
  const limitMax={minutes:1440,daily:9,count:366,total:44640,lead:44640,retro:366};
  const seed=[['سنوية','paid',{annual:true,half:true}],['مرضية','paid',{evidence:true}],['طارئة','paid',{}],['دون راتب','unpaid',{}],['أمومة','paid',{calendar:true}],['وفاة','paid',{}],['مهمة رسمية','duty',{}]];
  const type=(id,classification='paid',more={})=>({id,name:id==='annual'?'إجازة سنوية':id,classification,annual:id==='annual',half:false,calendar:false,evidence:false,recommend:false,limit:0,retro:30,...more});
@@ -86,6 +86,39 @@ window.OlamaLeave=function({esc,button,selectField,api,settings,today,staff,mode
      select(hidden('الأجر'),'ppay'+i,[['paid','مدفوعة'],['unpaid','تُخصم دقائقها']],t.pay)+'</td><td class="lv-options">'+tick('ضمن الحدود','plimited'+i,t.limited)+tick('تتحول إلى إجازة','pconverts'+i,t.converts)+'</td><td>'+btn('حذف','dropPermit',i)+'</td></tr>').join('')+
    '</tbody></table></div>';
  }
+ function departureIssue(p){
+   const daily=p.limits?.daily??permissions().daily??1, count=p.convert?.count||0;
+   if(p.convert?.type && daily && count>=daily)
+     return 'سياسة «'+p.name+'» تسمح بـ '+daily+' مغادرة يومياً'+(p.limits?.daily==null?' حسب الحد العام':'')+'، والتحويل بعد '+count+' يبدأ عند المغادرة رقم '+(count+1)+'. ارفع الحد اليومي إلى '+(count+1)+' أو خفّض عدد المغادرات قبل التحويل إلى '+(daily-1)+(daily===1?' (تعطيل شرط العدد)':'')+'.';
+   return '';
+ }
+ function updateSummary(form){
+   const box=form.querySelector('#lv-summary');
+   if(!box)return;
+   const get=k=>form.elements['lv-'+k].value;
+   const daily=get('l-daily')===''?permissions().daily??1:Number(get('l-daily'));
+   const count=Number(get('ccount')),minutes=Number(get('cminutes')),type=get('ctype');
+   const error=departureIssue({name:get('name'),limits:{daily:get('l-daily')===''?null:daily},convert:{count,type}});
+   const warning=form.querySelector('#lv-error');
+   warning.textContent=error;
+   warning.hidden=!error;
+   for(const k of ['l-daily','ccount']){
+     const field=form.elements['lv-'+k];
+     field.setAttribute('aria-invalid',String(!!error));
+     field.setAttribute('aria-describedby','lv-error');
+   }
+   for(const k of ['ccount','cminutes','cunits'])form.elements['lv-'+k].closest('label').hidden=!type;
+   const lines=[daily?'الحد اليومي '+daily+' · المغادرة رقم '+(daily+1)+' تتجاوز الحد.':'لا يوجد حد يومي للعدد.'];
+   if(!type||(!count&&!minutes))lines.push('لا تحويل إلى إجازة.');
+   else if(!error){
+     const unit={full:'يوم كامل',half:'نصف يوم',auto:'نصف يوم أو يوم كامل حسب المدة'}[get('cunits')];
+     const conditions=[];
+     if(count)conditions.push('بدءاً من المغادرة رقم '+(count+1));
+     if(minutes)conditions.push('عند تجاوز مجموع اليوم '+minutes+' دقيقة');
+     lines.push(conditions.join(' أو ')+'، تُحتسب '+form.elements['lv-ctype'].selectedOptions[0].textContent+' بمقدار '+unit+'.');
+   }
+   box.textContent=lines.join(' ');
+ }
  function policyForm(){
    let html='<p>'+btn('+ سياسة رصيد مرن (إداري)','addPolicy','flex')+btn('+ سياسة عطل مرصودة (معلم أو سائق)','addPolicy','fixed')+'</p>';
    if(!leave.policies.length)return html+'<p>أضف سياسة لكل فئة ثم اربطها بمجموعاتها. الموظف دون سياسة أو استثناء لا يستطيع طلب إجازة.</p>';
@@ -110,11 +143,11 @@ window.OlamaLeave=function({esc,button,selectField,api,settings,today,staff,mode
          tick('مفتوح','open'+i,v.open,zero?'disabled':off)+'</td><td>'+select(hidden('المنح'),'grant'+i,[['full','كامل من بداية السنة'],['monthly','يتراكم شهرياً']],v.grant).replace('<select','<select '+(zero||plain?'disabled':off))+'</td><td>'+
          select(hidden('عند التجاوز'),'over'+i,overs,v.over).replace('<select','<select '+(plain?'disabled':off))+'</td><td class="lv-effect">'+(x?esc(effect(t,zero?{...v,days:0,open:false}:v)+(t.annual&&!fixed&&p.senior?.years&&!v.open?' · '+p.senior.days+' بعد '+p.senior.years+' سنوات خدمة':'')):'غير متاحة')+'</td></tr>';
      }).join('')+'</tbody></table></div>'+
-     '<h3>حدود المغادرات</h3>'+limitFields('l-',p.limits,permissions())+
+     '<h3>حدود المغادرات</h3><p>اترك الحقل فارغاً لاستخدام الحد العام.</p>'+limitFields('l-',p.limits,permissions())+
      '<h3>تحويل المغادرة إلى إجازة</h3><p>المدة المعتمدة تتحول مباشرة. إذا تأخر الموظف عن العودة وتجاوز الحد، يقترح النظام التحويل ويؤكده المسؤول من «المتابعة ← الغياب والتجاوز». اليوم المحوّل يُحتسب وحدة إجازة ولا تُحتسب دقائقه عجزاً.</p><div class="pair">'+
-     num('إذا تجاوز مجموع مغادرات اليوم بالدقائق','cminutes',p.convert?.minutes??'',1440)+num('إذا تجاوز عدد مغادرات اليوم','ccount',p.convert?.count??'',8)+
      select('تتحول إلى','ctype',[['','دون تحويل'],...p.entitlements.map(x=>[x.type,leave.types.find(t=>t.id===x.type)?.name||x.type])],p.convert?.type||'')+
-     select('المقدار','cunits',[['full','يوم كامل دائماً'],['auto','نصف يوم، ويوم كامل إذا تجاوزت نصف الدوام'],['half','نصف يوم دائماً']],p.convert?.units||'full')+'</div>'+btn('حذف السياسة','dropPolicy');
+     num('تحويل عند تجاوز مجموع دقائق اليوم (0 لتعطيل الشرط)','cminutes',p.convert?.minutes??'',1440)+num('عدد المغادرات قبل التحويل في اليوم (0 لتعطيل الشرط)','ccount',p.convert?.count??'',8)+
+     select('المقدار','cunits',[['full','يوم كامل دائماً'],['auto','نصف يوم، ويوم كامل إذا تجاوزت نصف الدوام'],['half','نصف يوم دائماً']],p.convert?.units||'full')+'</div><aside class="lv-note"><strong>ملخص سياسة المغادرات</strong><p id="lv-summary" aria-live="polite"></p><p id="lv-error" role="alert" hidden></p><small>ينطبق الملخص على المغادرات الخاضعة للحدود والتحويل، قبل استثناءات الموظفين والحدود الشهرية.</small></aside>'+btn('حذف السياسة','dropPolicy');
    return html;
  }
  const exceptions=()=>staff.filter(u=>Object.keys(balances[u.eid]||{}).length||Object.keys(leave.limits[u.eid]||{}).length);
@@ -256,5 +289,5 @@ window.OlamaLeave=function({esc,button,selectField,api,settings,today,staff,mode
    return '<p>سنة الإجازات · '+(leave.year==='academic'?'أكاديمية '+esc(settings.leaveYear?.label||''):'ميلادية')+' · السياسات '+leave.policies.length+' · موظفون لهم سياسة أو رصيد '+covered+' من '+staff.length+'</p>'+
      leave.policies.filter(p=>!p.groups.length&&!p.staff.length).map(p=>'<p class="urgent">السياسة «'+esc(p.name)+'» غير مرتبطة بأي مجموعة أو موظف</p>').join('');
  }
- return {focusPolicy:id=>{tab='policies';index=Math.max(0,leave.policies.findIndex(p=>p.id===id));},render,collect,act,change,redraws,overview,uses:id=>leave.policies.some(p=>p.groups.includes(id))};
+ return {updateSummary,invalidPolicy:()=>leave.policies.find(departureIssue),focusPolicy:id=>{tab='policies';index=Math.max(0,leave.policies.findIndex(p=>p.id===id));},render,collect,act,change,redraws,overview,uses:id=>leave.policies.some(p=>p.groups.includes(id))};
 };

@@ -425,7 +425,9 @@ function validateLeaveSetup($c){
             if(!empty($rule['minutes'])||!empty($rule['count']))
                 check(isset($seen[$rule['type']??'']),"اختر من رصيد السياسة نوع الإجازة الذي تتحول إليه المغادرة · $title");
             $daily=$p['limits']['daily']??$c['permissions']['daily']??1;
-            check(empty($rule['count'])||$rule['count']<$daily,"الحد اليومي للمغادرات يجب أن يتجاوز العدد الذي يبدأ بعده التحويل · $title");
+            // A zero daily cap is unlimited, as in request admission.
+            $first=($rule['count']??0)+1;
+            check(!$daily||$first===1||$first<=$daily,"سياسة «$title» · الحد اليومي $daily والتحويل يبدأ عند المغادرة رقم $first. ارفع الحد إلى $first أو خفّض عدد المغادرات قبل التحويل.");
         }
     }
     foreach($member as $e=>$ids){

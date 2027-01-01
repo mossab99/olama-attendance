@@ -103,6 +103,10 @@ function formValues(f){
 function mounted(){
  const f=root.querySelector('#oaeditor');
  f.onsubmit=ev=>ev.preventDefault();
+ if(panel===5){
+   f.oninput=()=>leaveEditor.updateSummary(f);
+   leaveEditor.updateSummary(f);
+ }
  signature=formValues(f);
 }
 function collect(){
@@ -204,6 +208,16 @@ function validateModel(){
  if(!calendarLinks(c)&&c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
 }
 
+function blockedDeparture(){
+ const policy=leaveEditor.invalidPolicy();
+ if(!policy)return false;
+ destination='leaves';panel=5;leaveEditor.focusPolicy(policy.id);redraw();
+ const field=root.querySelector('[name="lv-l-daily"]');
+ field.focus();
+ root.querySelector('#lv-error').scrollIntoView({block:'center'});
+ return true;
+}
+
 async function click(b,value,e,ref){
  switch(b.dataset.op){
  case 'refreshRecipients':collect();await refreshRecipients();redraw();return;
@@ -213,7 +227,7 @@ async function click(b,value,e,ref){
    model.digest=model.digest.filter(id=>allowed.has(id));
    redraw();return;
  }
- case 'leave':collect();await leaveEditor.act(e,ref);redraw();return;
+ case 'leave':collect();if(e==='check'&&blockedDeparture())return;await leaveEditor.act(e,ref);redraw();return;
  case 'cal':collect();await calendarEditor.act(e,ref);redraw();return;
  case 'year':collect();year+=Number(value);redraw();return;
  case 'policy':collect();destination='leaves';panel=5;leaveEditor.focusPolicy(value);redraw();return;
@@ -240,7 +254,7 @@ async function click(b,value,e,ref){
    settings.revision=r.revision;settings.draft=cloneSettings(model);if([5,7].includes(panel))redraw();root.querySelector('#feedback').textContent='تم حفظ المسودة دون تغيير الدوام المنشور';return;
  }
  case 'publish':{
-   collect();
+   collect();if(blockedDeparture())return;
    if(model.digest?.length){
      await refreshRecipients();
      if(recipientGroups().invalid.length){
