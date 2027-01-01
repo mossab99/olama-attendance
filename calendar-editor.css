@@ -9,12 +9,6 @@
 #oa .cal-scroll th,#oa .cal-scroll td{padding:9px;text-align:start;border-bottom:1px solid var(--line);vertical-align:middle}
 #oa .cal-scroll th{position:sticky;top:0;background:var(--panel-head);color:var(--ink);z-index:1;white-space:nowrap}
 #oa .cal-scroll tr[hidden]{display:none}
-#oa .cal-scroll tr:nth-child(even) td{background:var(--panel-head)}
-@supports selector(tr:nth-child(even of :not([hidden]))){
- #oa .cal-scroll tr:nth-child(odd of :not([hidden])) td{background:var(--panel-head)}
- #oa .cal-scroll tr:nth-child(even of :not([hidden])) td{background:var(--panel-head)}
-}
-#oa .cal-scroll tr:hover td,#oa .cal-scroll tr:focus-within td{background:var(--panel-head)}
 #oa .cal-scroll td small{display:block;color:var(--muted)}
 #oa .cal-scroll td label{display:block;margin:0}
 #oa .cal-scroll td select,#oa .cal-scroll td input{width:100%;min-width:145px;margin:0;min-height:38px;background:var(--panel)}
@@ -38,7 +32,7 @@
 #oa .cal-times button{color:var(--danger);margin:0}
 @media(max-width:950px){#oa .cal-times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #oa .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:4px;font-size:13px}
-#oa .cal-grid>div,#oa .cal-gap{padding:7px 3px;border-radius:6px;background:var(--bad)}
+#oa .cal-grid>div{padding:7px 3px;border-radius:6px;background:var(--off);color:var(--on-off)}
 #oa .cal-grid bdi{display:block;font:12px/1.7 Arial}
 #oa .cal-grid .cal-work{background:var(--ok);color:var(--on-ok)}
 #oa .cal-grid .cal-holiday{background:var(--official);color:var(--on-official)}
@@ -66,3 +60,20 @@
 @media(max-width:950px){#oa .cal-times.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #oa .lv-table .lv-tick{white-space:nowrap}
 #oa .lv-table td select{min-width:165px}
+
+#oa .cal-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,30%);gap:16px;align-items:start;margin-block:16px}
+#oa .cal-split>div{min-width:0;margin:0}
+#oa .cal-split .cal-duty[hidden]{display:none}
+#oa .cal-split fieldset{min-width:0;border:1px solid var(--line);margin-block:10px;border-radius:8px}
+#oa .cal-split fieldset label{display:flex;gap:8px;align-items:center;min-height:44px;margin:0}
+#oa .cal-split fieldset input{width:18px;flex:none;accent-color:var(--action)}
+#oa .cal-split td button{color:var(--link)}
+#oa .cal-split .cal-duty button{color:var(--danger)}
+#oa .cal-strip{display:flex;gap:3px;overflow:auto;padding-block:6px}
+#oa .cal-strip>div,#oa .cal-tag{padding:4px;border-radius:6px;text-align:center;font-size:12px;background:var(--panel);white-space:nowrap}
+#oa .cal-strip>div{flex:1 0 42px}
+#oa .cal-strip b{display:block;font-size:16px}
+#oa .cal-editor .cal-season{background:var(--season);color:var(--on-season)}
+#oa .cal-editor .cal-official{background:var(--official);color:var(--on-official)}
+#oa .cal-editor .cal-off{background:var(--off);color:var(--on-off)}
+@media(max-width:879px){#oa .cal-split{grid-template-columns:minmax(0,1fr)}}

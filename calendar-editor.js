@@ -1,5 +1,5 @@
 // HR editor. Only the PHP resolver decides which shifts actually apply.
-window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff,model}){
+window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,settings,today,staff,model}){
  const names={groups:'تعريف المجموعات',members:'ربط الموظفين',types:'أنواع الدوام',templates:'نماذج الدوام',holidays:'عطل الموظفين',duties:'التكليفات',service:'فترات الخدمة',preview:'تقويم الشهر'};
  const kinds={weekly:'دوام اعتيادي',season:'موسمي',holiday:'عطلة رسمية',exception:'دوام استثنائي'};
  const days=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
@@ -95,20 +95,52 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
      field('الأولوية','priority',row.priority,'number')+
      '<p>الأولوية الأعلى تحل محل اليوم كاملاً، بما فيه أيام الراحة. استخدم أولوية أعلى للعطل والجداول الموسمية. استخدم ربط الموظفين لاختيار نموذج فردي.</p>';
  }
+ let stripMonth=today.slice(0,7);
+ function strip(){
+   const start=new Date(stripMonth+'-01T00:00Z');
+   const cells=[];
+   for(let date=start;date.toISOString().startsWith(stripMonth);date.setUTCDate(date.getUTCDate()+1)){
+     const iso=date.toISOString().slice(0,10),d=date.getUTCDay();
+     const templates=rules.templates.filter(t=>t.week?.[d]&&(!t.from||t.from<=iso)&&(!t.to||iso<=t.to));
+     const off=templates.length?templates.every(t=>!t.week[d].length):d>=5;
+     const matches=rules.holidays.filter(h=>h.from<=iso&&iso<=h.to);
+     const kind=matches.some(h=>h.kind!=='season')?'official':matches.length?'season':off?'off':'';
+     const label=ui(({official:'رسمية',season:'مرصودة',off:'راحة'})[kind]||'');
+     cells.push('<div class="cal-'+kind+'">'+ui(days[d])+'<b>'+date.getUTCDate()+'</b>'+label+'</div>');
+   }
+   return '<div class="line">'+btn(ui('السابق'),'shiftMonth',-1)+'<bdi>'+stripMonth+'</bdi>'+btn(ui('التالي'),'shiftMonth',1)+'</div><div class="cal-strip">'+cells.join('')+'</div>';
+ }
+ function listing(duty){
+   const titles=[labels[tab],'الفترة',duty?'الساعات':'النوع','تشمل','إجراء'];
+   const rows=rules[tab].map((r,i)=>{
+     const count=1+(Date.parse(r.to)-Date.parse(r.from))/86400000;
+     const audience=duty?(r.eid?person(r.eid):groups.find(g=>g.id===r.group)?.name||'—'):
+       groups.filter(g=>r.groups?.includes(g.id)).map(g=>g.name).join('، ')||ui('جميع الموظفين');
+     const season=r.kind==='season';
+     const type=duty?'<bdi>'+esc(r.start)+' – '+esc(r.finish)+'</bdi>':'<span class="cal-tag cal-'+(season?'season':'official')+'">'+ui(season?'مرصودة':'رسمية')+'</span>';
+     return '<tr aria-selected="'+(index===i)+'"><td>'+(esc(r.name)||ui('بدون اسم')+'<small>'+ui('أدخل الاسم قبل النشر')+'</small>')+'</td><td><bdi>'+esc(r.from)+'</bdi> – <bdi>'+esc(r.to)+'</bdi><small>'+(count>0?count+tr(' يوم',' days'):'—')+'</small></td><td>'+type+'</td><td>'+esc(audience)+'</td><td>'+btn(ui('تعديل'),'index',i)+'</td></tr>';
+   }).join('');
+   return '<div><div class="cal-scroll"><table><thead><tr>'+titles.map(t=>'<th>'+ui(t)+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+
+     (duty?'':'<p>'+ui('إذا وقعت عطلة رسمية داخل عطلة مرصودة تُحتسب رسمية.')+'</p>')+'</div>';
+ }
  function definitions(){
    const duty=tab==='duties',dated=tab!=='types';
    const targets=[['','اختر المجموعة أو الموظف'],...groups.map(g=>['g:'+g.id,'مجموعة · '+g.name]),...employees.map(([id,name])=>['e:'+id,'موظف · '+name])];
    const heading=duty?'يحوّل يوم الراحة أو العطلة إلى دوام رسمي ضمن المدة المحددة. يظل يوم العمل العادي كما هو.':dated?'تسري هذه العطل على دوام الموظفين ولا تغيّر تقويم الطلبة.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
    const top='<p>'+heading+'</p>'+btn('+ إضافة '+labels[tab],'add');
-   if(duty)return top+rules.duties.map((r,i)=>'<div class="cal-duty"><div class="pair">'+
-     field('اسم التكليف','name'+i,r.name)+select('المكلّف','target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group)+'</div><div class="cal-times">'+
-     field('من تاريخ','from'+i,r.from,'date')+field('إلى تاريخ','to'+i,r.to,'date')+field('من ساعة','start'+i,r.start,'time')+
-     field('إلى ساعة','finish'+i,r.finish,'time')+btn('حذف','deleteRow',i)+'</div></div>').join('');
-   if(tab==='holidays')return top+'<p>«رسمية» لا تُخصم من رصيد أحد. «مرصودة» هي عطلة موسمية تُحتسب من استحقاق المعلمين والسائقين، فحدّد مجموعاتها حتى لا تشمل الإداريين. إذا وقعت عطلة رسمية داخل عطلة مرصودة تُحتسب رسمية.</p>'+
-     rules.holidays.map((r,i)=>'<div class="cal-duty"><div class="cal-times three">'+field('اسم العطلة','name'+i,r.name)+field('من تاريخ','from'+i,r.from,'date')+field('إلى تاريخ','to'+i,r.to,'date')+btn('حذف','deleteRow',i)+'</div>'+
-       select('نوع العطلة','kind'+i,[['official','رسمية لا تُخصم من الرصيد'],['season','مرصودة تُحتسب من استحقاق الإجازة']],r.kind||'official')+
-       '<div class="cal-audience"><b>تشمل</b>'+(r.groups?.length?'':'<span>جميع الموظفين</span>')+groups.map((g,j)=>'<label class="lv-tick"><input type="checkbox" name="cal-audience'+i+'-'+j+'" '+(r.groups?.includes(g.id)?'checked':'')+'>'+esc(g.name)+'</label>').join('')+'</div>'+
-       ((r.kind==='season'&&!r.groups?.length)?'<p class="lv-note warn">هذه العطلة المرصودة تشمل الجميع بمن فيهم الإداريون أصحاب الرصيد المرن.</p>':'')+'</div>').join('');
+   if(dated){
+     const panels=rules[tab].map((r,i)=>{
+       const dates=field(ui('من تاريخ'),'from'+i,r.from,'date')+field(ui('إلى تاريخ'),'to'+i,r.to,'date');
+       const target=select(ui('المكلّف'),'target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group);
+       const options=['official','season'].map(k=>'<label><input type="radio" name="cal-kind'+i+'" value="'+k+'" '+((r.kind||'official')===k?'checked':'')+'>'+ui(k==='official'?'رسمية: لا تُخصم من رصيد أحد':'مرصودة: تُحتسب من استحقاق المعلمين والسائقين')+'</label>').join('');
+       const audience=groups.map((g,j)=>'<label><input type="checkbox" name="cal-audience'+i+'-'+j+'" '+(r.groups?.includes(g.id)?'checked':'')+'>'+esc(g.name)+'</label>').join('');
+       return '<div class="cal-duty" '+(i===index?'':'hidden')+'>'+field(ui(duty?'اسم التكليف':'اسم العطلة'),'name'+i,r.name)+dates+
+         (duty?target+field(ui('من ساعة'),'start'+i,r.start,'time')+field(ui('إلى ساعة'),'finish'+i,r.finish,'time'):
+           '<fieldset><legend>'+ui('نوع العطلة')+'</legend>'+options+'</fieldset><fieldset><legend>'+ui('تشمل')+'</legend>'+audience+'</fieldset><p class="lv-note warn" '+(r.kind==='season'&&!r.groups?.length?'':'hidden')+'>'+ui('هذه العطلة المرصودة تشمل الجميع بمن فيهم الإداريون أصحاب الرصيد المرن.')+'</p>')+
+         btn(ui('حذف'),'deleteRow',i)+'</div>';
+     }).join('');
+     return top+(duty?'':strip())+'<div class="cal-split">'+listing(duty)+panels+'</div>';
+   }
    return top+'<div class="cal-scroll cal-def"><table><thead><tr><th>الاسم</th>'+
      (dated?'<th>من تاريخ</th><th>إلى تاريخ</th>':'')+'<th>الإجراء</th></tr></thead><tbody>'+
      rules[tab].map((r,i)=>{
@@ -200,11 +232,15 @@ window.OlamaCalendar = function({esc,button,selectField,api,settings,today,staff
    result=null;
    switch(action){
     case 'tab': tab=value;index=0;break;
+    case 'shiftMonth':{
+     const d=new Date(stripMonth+'-01T00:00Z');
+     d.setUTCMonth(d.getUTCMonth()+Number(value));stripMonth=d.toISOString().slice(0,7);break;
+    }
     case 'index':index=Number(value);break;
     case 'add':index=list.push(create())-1;break;
     case 'deleteRow':
      if(tab==='types'&&rules.templates.some(t=>t.type===list[value].id))throw Error('النوع مرتبط بنموذج دوام');
-     if(confirm('تأكيد حذف '+labels[tab]+'؟'))list.splice(Number(value),1);
+     if(confirm('تأكيد حذف '+labels[tab]+'؟')){list.splice(Number(value),1);index=Math.max(0,Math.min(Number(value),list.length-1));}
      break;
     case 'remove':
      if(row.id&&[...groups,...rules.individuals].some(x=>x.template===row.id))throw Error('النموذج مرتبط بموظف أو مجموعة');

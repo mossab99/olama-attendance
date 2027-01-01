@@ -22,7 +22,7 @@ function initModel(draft){
  for(const k of ['sites','scope','balances'])model[k]={...model[k]};
  if(model.clockTolerance==null)model.clockTolerance=120;
  model.sites.school={radius:100,accuracy:35,...model.sites.school,...settings.campus};
- calendarEditor=window.OlamaCalendar?.({esc,button,selectField,api,settings,today:state.today,staff:settings.staff,model});
+ calendarEditor=window.OlamaCalendar?.({ui,tr,esc,button,selectField,api,settings,today:state.today,staff:settings.staff,model});
  for(const [e,types] of Object.entries(model.balances))model.balances[e]={...types};
  leaveEditor=window.OlamaLeave?.({esc,button,selectField,api,settings,today:state.today,staff:settings.staff,model});
  model.plans.forEach((p,i)=>p.name=p.name??tr('جدول ','Schedule ')+(i+1));selectedPlan=0;scopeUser=String(settings.staff[0]?.uid||'');
@@ -107,6 +107,10 @@ function mounted(){
    f.oninput=()=>leaveEditor.updateSummary(f);
    leaveEditor.updateSummary(f);
  }
+ if(panel===7&&calendarEditor.current()==='holidays')f.oninput=()=>{
+   const pane=f.querySelector('.cal-duty:not([hidden])');
+   if(pane)pane.querySelector('.warn').hidden=!pane.querySelector('[value=season]:checked')||!!pane.querySelector('[type=checkbox]:checked');
+ };
  signature=formValues(f);
 }
 function collect(){
@@ -228,7 +232,9 @@ async function click(b,value,e,ref){
    redraw();return;
  }
  case 'leave':collect();if(e==='check'&&blockedDeparture())return;await leaveEditor.act(e,ref);redraw();return;
- case 'cal':collect();await calendarEditor.act(e,ref);redraw();return;
+ case 'cal':collect();await calendarEditor.act(e,ref);redraw();
+   if(e==='add'||e==='index')root.querySelector('.cal-duty:not([hidden]) [name^=cal-name]')?.focus();
+   return;
  case 'year':collect();year+=Number(value);redraw();return;
  case 'policy':collect();destination='leaves';panel=5;leaveEditor.focusPolicy(value);redraw();return;
  case 'destination':case 'panel':{

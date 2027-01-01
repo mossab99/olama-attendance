@@ -69,6 +69,25 @@ with sync_playwright() as play:
     p.locator('[name=reviewStart]').fill('2027-02-02')
     p.locator('[name=reviewStart]').dispatch_event('change')
    assert p.locator('#changes').inner_text()=='0',val
+  click('destination','7|schedule|holidays')
+  for i in range(3):
+   click('cal','add|')
+   assert p.evaluate('document.activeElement.name')==f'cal-name{i}'
+   p.locator(f'[name=cal-name{i}]').fill(f'عطلة {i}')
+   p.locator(f'[name=cal-to{i}]').fill(f'2027-02-0{i+3}')
+  def rows():
+   return p.locator('#oaeditor').evaluate('f=>Array.from(new FormData(f))')
+  click('cal','index|1')
+  previous=rows()
+  p.locator('[name=cal-name1]').fill('عطلة الشتاء')
+  p.locator('[name=cal-kind1][value=season]').check()
+  p.locator('[name=cal-audience1-0]').check()
+  click('cal','index|0')
+  current=rows()
+  assert [x for x in previous if '1' not in x[0]]==[x for x in current if '1' not in x[0]]
+  assert dict(current)['cal-name1']=='عطلة الشتاء' and dict(current)['cal-kind1']=='season'
+  assert len(p.locator('.cal-duty[hidden]').all())==2
+  snap('holidays')
   click('destination','5|leaves')
   click('leave','tab|policies')
   click('leave','addPolicy|fixed')
