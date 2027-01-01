@@ -5,6 +5,16 @@ if(!root||!window.OlamaEmployee)return;
 const ui=text=>window.olamaLocale?.translate?.(text) ?? text;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const tr=(ar,en)=>oaPortal.language==='en'?en:ar;
+function theme(night){
+ if(!root.dataset)return;
+ root.dataset.theme=night?'night':'day';
+ root.style.colorScheme=night?'dark':'light';
+ if(!document.body?.classList?.contains('wp-admin'))document.body.style.background=night?'#131B30':'#E3E8F1';
+}
+try{theme(localStorage.getItem('oa-theme')==='night');}catch{theme(false);}
+function appearance(){
+ return button(tr('المظهر: ','Theme: ')+(root.dataset.theme==='night'?tr('ليلي','Night'):tr('نهاري','Day')),'theme');
+}
 const leaveNames={};
 const leaveLabel=k=>leaveNames[k]&&leaveNames[k]!==k?ui(leaveNames[k]):k==='annual'?tr('إجازة سنوية','Annual leave'):ui(k);
 const nameLeaves=balance=>{for(const [k,b] of Object.entries(balance||{}))if(b.name)leaveNames[k]=b.name;};
@@ -724,7 +734,7 @@ async function load(){
   root.innerHTML=card('<h2>بوابة دوامي</h2><p>يتطلب التسجيل حساب موظف نشط مرتبطاً بدليل الموظفين مع صلاحية دوامي. راجع مسؤول الحسابات.</p>'+(available.length?button('الانتقال إلى الإدارة','tab',available[0]):'')+button('تسجيل الخروج','logout'));return;
  }
  if(!available.includes(page))page=oaPortal.admin&&available.includes('settings')?'settings':available[0];
- if(page==='settings'){settings=await api('settings');editor=window.OlamaSettings({root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale});}
+ if(page==='settings'){settings=await api('settings');editor=window.OlamaSettings({appearance,root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale});}
  nameLeaves(state.balance);
  if(page==='monitor'){
    await refreshMonitor();
@@ -732,7 +742,7 @@ async function load(){
    if(area==='finance')report.finance=await api('leaveReport',{day:date});
 
  }
- const contents={home,settings:()=>editor.setup(),monitor,history:()=>datePicker()+employee.statement(state.history,true)+month(state.history),requests:()=>datePicker()+(state.notices||[]).map(n=>card(esc(n.day)+' · '+esc(ui(n.text))+' '+L(n.status))).join('')+button('طلب وقت إضافي','form','overtime')+state.requests.map(r=>req(r)).join(''),account:()=>card('<h2>'+esc(state.person.name)+'</h2>'+tr('متصفح ','Browser ')+L(state.device)+' '+esc(state.code)+' '+requestNumber(state.browserRef)+'<h3>رصيد الإجازات</h3>'+leaveSummary()+button('حركات الرصيد','ledger',state.person.eid)+balances(state.balance)+'<p>نطلب موقعك عند التسجيل المدرسي فقط. يحتفظ المسؤولون المخولون بنتيجة التحقق، دون إحداثياتك. يمكنك طلب تصحيح عند تعذر التسجيل.</p>'+button('تسجيل الخروج','logout'))};
+ const contents={home,settings:()=>editor.setup(),monitor,history:()=>datePicker()+employee.statement(state.history,true)+month(state.history),requests:()=>datePicker()+(state.notices||[]).map(n=>card(esc(n.day)+' · '+esc(ui(n.text))+' '+L(n.status))).join('')+button('طلب وقت إضافي','form','overtime')+state.requests.map(r=>req(r)).join(''),account:()=>appearance()+card('<h2>'+esc(state.person.name)+'</h2>'+tr('متصفح ','Browser ')+L(state.device)+' '+esc(state.code)+' '+requestNumber(state.browserRef)+'<h3>رصيد الإجازات</h3>'+leaveSummary()+button('حركات الرصيد','ledger',state.person.eid)+balances(state.balance)+'<p>نطلب موقعك عند التسجيل المدرسي فقط. يحتفظ المسؤولون المخولون بنتيجة التحقق، دون إحداثياتك. يمكنك طلب تصحيح عند تعذر التسجيل.</p>'+button('تسجيل الخروج','logout'))};
  root.className=['settings','monitor'].includes(page)?'wide':'';
  root.innerHTML='<header><b>'+icon('school')+' علماء المستقبل</b>'+(state.person&&!root.className?'<span class="avatar">'+esc(state.person.name[0])+'</span>':'')+(root.className==='wide'?'<a class="stafflink" href="'+esc(oaPortal.portal)+'" target="_blank" rel="noopener">فتح بوابة دوامي ↗</a>':'')+(state.person?button(icon('bell')+'<span class="sr">الطلبات</span>','tab','requests'):'')+'</header><div class="body">'+(contents[page]?.()||'لا توجد صلاحية عرض')+'</div><nav>'+available.map(k=>button(icon(tabs[k][1])+tabs[k][0],'tab',k,page===k?'selected':'')).join('')+'</nav>';
  if(page==='home'){showFailure();phone.connection();}
@@ -917,6 +927,11 @@ root.onclick=ev=>{
  run(async()=>{
  if(['preview','period','correct','trip','manual'].includes(b.dataset.op))b.closest('.mdetail')?.close();
  switch(b.dataset.op){
+ case 'theme':{
+   theme(root.dataset.theme!=='night');
+   try{localStorage.setItem('oa-theme',root.dataset.theme);}catch{}
+   root.querySelector('[data-op=theme]').outerHTML=appearance();return;
+ }
  case 'tab':page=value;date=state.today;area='today';clearFilters();break;
  case 'area':case 'resetList':
    if(value)area=value==='todayLeave'?'staff':value;

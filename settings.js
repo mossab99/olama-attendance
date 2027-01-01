@@ -1,4 +1,4 @@
-window.OlamaSettings=function({root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale}){
+window.OlamaSettings=function({appearance=()=>"",root,state,settings,esc,ui,tr,api,icon,input,selectField,card,button,sheet,dateLocale}){
 
 let model, panel=0, selectedPlan=0, scopeUser='';
 let calendarEditor, leaveEditor;
@@ -169,15 +169,15 @@ function timeline(){
    const a=Math.max(start,Date.parse(x.from)),b=Math.min(end,Date.parse(x.to)+86400000);
    if(!(a<b))return '';
    const label=esc(x.name+' · '+x.from+' – '+x.to);
-   return '<span title="'+label+'" aria-label="'+label+'" style="background:'+color+';inset-inline-start:'+100*(a-start)/(end-start)+'%;width:'+100*(b-a)/(end-start)+'%"></span>';
+   return '<span title="'+label+'" aria-label="'+label+'" class="band-'+color+'" style="inset-inline-start:'+100*(a-start)/(end-start)+'%;width:'+100*(b-a)/(end-start)+'%"></span>';
  }
  return '<div class="line">'+button('السابق','year',-1)+'<b>'+year+'</b>'+button('التالي','year',1)+'</div><div class="year-track"><b>المجموعة</b><div>'+Array.from({length:12},(_,i)=>'<bdi>'+(i+1)+'</bdi>').join('')+'</div></div>'+
  cal.groups.map(g=>{
   const t=cal.templates.find(x=>x.id===g.template);
-  return '<div class="year-track"><b>'+esc(g.name)+'</b><div>'+(t?band(t,'#073ecb'):'')+
-    cal.holidays.filter(h=>!h.groups?.length||h.groups.includes(g.id)).map(h=>band(h,'#b33148')).join('')+
-    cal.duties.filter(x=>x.group===g.id).map(x=>band(x,'#e59d12')).join('')+'</div></div>';
- }).join('')+'<p>أزرق · نموذج الدوام　 أحمر · عطلة　 ذهبي · تكليف</p>';
+  return '<div class="year-track"><b>'+esc(g.name)+'</b><div>'+(t?band(t,'action'):'')+
+    cal.holidays.filter(h=>!h.groups?.length||h.groups.includes(g.id)).map(h=>band(h,h.kind==='season'?'season':'official')).join('')+
+    cal.duties.filter(x=>x.group===g.id).map(x=>band(x,'leave')).join('')+'</div></div>';
+ }).join('')+'<p class="swatches">'+[['action','نموذج الدوام'],['official','عطلة رسمية'],['season','عطلة مرصودة'],['leave','تكليف']].map(([k,v])=>'<i class="band-'+k+'"></i>'+ui(v)).join('')+'</p>';
 }
 function setup(){
  const current=folders.find(x=>x[0]===destination);
@@ -185,7 +185,7 @@ function setup(){
  const sub=destination==='schedule'?'<div class="oa-sub oa-schedule-tabs">'+
    button('التقويم','destination','7|schedule',panel===7&&calendarEditor.current()==='year'?'current':'')+
    calendarEditor.navigation(destination,panel===7)+button('سياسات الدوام','destination','2|schedule',panel===2?'current':'')+'</div>':current?.[2].length>1?'<div class="oa-sub">'+current[2].map(i=>button(sections[i],'destination',i+'|'+destination,panel===i?'current':'')).join('')+'</div>':'';
- return '<div class="workspace oa-settings"><aside>'+nav+'</aside><section><h2>'+esc(current?.[1]||sections[panel])+'</h2>'+sub+
+ return '<div class="workspace oa-settings"><aside>'+nav+appearance()+'</aside><section><h2>'+esc(current?.[1]||sections[panel])+'</h2>'+sub+
  '<form id="oaeditor">'+fields()+'</form><p id="feedback" role="status">'+(settings.revision?'مسودة محفوظة':'')+'</p>'+
  '<div class="oa-save"><span>الإصدار '+esc(settings.version)+' · <b id="changes">'+changeCount()+'</b> حقول غير منشورة</span>'+button('حفظ مسودة','draft')+button('مراجعة ونشر','panel',8,'save')+'</div></section></div>';
 }

@@ -127,7 +127,8 @@ add_action('template_redirect',function(){
     $ar = !function_exists('olama_erp_rtl') || olama_erp_rtl();
     echo '<!doctype html><html '.($ar ? 'lang="ar" dir="rtl"' : 'lang="en" dir="ltr"').'><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.($ar ? 'دوامي' : 'My attendance').'</title>';
     wp_print_styles(['oa']);
-    echo '<body style="margin:0;background:#f3f6fc">'.$html;
+    echo '<body style="margin:0;background:#E3E8F1">'.$html;
+    echo '<script>try{if(location.search.indexOf("oa_mode=lite")<0&&localStorage.getItem("oa-theme")==="night"){document.getElementById("oa").setAttribute("data-theme","night");document.body.style.background="#131B30"}}catch(e){}</script>';
     wp_print_scripts(['oa']);
     echo '</body></html>';exit;
 },0);
