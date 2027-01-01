@@ -90,6 +90,7 @@ function monitor($c,$d,$p,$export){
         $first=true;
         if(empty($row['credited'])&&!$row['leave']&&empty($person['former']))foreach($row['slots'] as $s){
             if(!empty($row['excluded'])&&empty($s['in']))continue;
+            if(isset($row['calendar']['saturday'])&&(empty($s['in'])||$s['in']>$cutoff))continue;
             if(($s['authorizedStart']??$s['start'])>$cutoff)continue;
             $ok=!empty($s['in'])&&$s['in']<=$cutoff;
             if($first&&!$ok)$digest['missing'][]=$person['name'];
@@ -146,6 +147,8 @@ function monthSummary($c,$d){
                 $out[$e]['late']+=$r['beyond']??0;
                 $out[$e]['away']+=$r['pay']['away']??0;
                 $out[$e]['open']+=(int)(empty($r['excluded'])&&($r['conflict']||$r['pending']||!empty($r['proposed'])||($date<today()&&$r['missing'])));
+                if(!empty($r['calendar']['eligible']))
+                    saturdayCount($out[$e]['saturday'],$r['calendar']['saturday'],isset($r['events']['0-in']));
                 $out[$e]['days'][]=$r['status']??'';
             }
         }

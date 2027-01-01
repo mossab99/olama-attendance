@@ -27,20 +27,41 @@
 #oa .cal-def td button{padding:5px}
 #oa .cal-def td input,#oa .cal-def td select{min-width:120px;padding:4px}
 #oa .cal-duty{margin-block:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-#oa .cal-times{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:8px;align-items:end}
 #oa .cal-duty input,#oa .cal-duty select{margin:0;padding-inline:5px}
-#oa .cal-times button{color:var(--danger);margin:0}
-@media(max-width:950px){#oa .cal-times{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#oa .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:4px;font-size:13px}
-#oa .cal-grid>div{padding:7px 3px;border-radius:6px;background:var(--off);color:var(--on-off)}
-#oa .cal-grid bdi{display:block;font:12px/1.7 Arial}
+#oa .template-layout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(235px,1fr);gap:18px;align-items:start}
+#oa .template-layout>div,#oa .summary-filter,#oa .pick-saturdays label{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+#oa .template-layout .cal-scroll,#oa .policy-list{max-height:none}
+#oa .template-layout .cal-weekly td,#oa .template-layout .cal-weekly th{padding:7px}
+#oa .template-layout .cal-weekly input[type=time]{min-width:110px}
+#oa .template-layout .cal-weekly label{display:grid;place-items:center;min-width:44px}
+#oa .template-info button{color:var(--danger)}
+#oa .policy-list td:nth-child(2){width:135px}
+#oa .policy-list td input{min-width:75px}
+#oa .policy-list tbody th{white-space:normal;width:27%;position:static}
+#oa .summary-filter{display:grid;grid-template-columns:1fr 1.3fr minmax(160px,.85fr) auto;gap:12px;align-items:end}
+#oa .summary-filter :is(label,button){margin:0}
+#oa .summary-filter :is(input,select){margin:4px 0 0}
+#oa .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:5px;font-size:13px}
+#oa .cal-grid button{margin:0;padding:6px 1px;min-height:62px;background:var(--off);color:var(--on-off);border-radius:6px;border:0}
+#oa .cal-grid small{display:block;font-size:12px;font-weight:400}
 #oa .cal-grid .cal-work{background:var(--ok);color:var(--on-ok)}
 #oa .cal-grid .cal-holiday{background:var(--official);color:var(--on-official)}
-#oa .cal-editor .cal-gap{background:var(--bad);color:var(--on-bad);margin-bottom:4px}
-@media(max-width:720px){
- #oa .cal-grid{display:block;text-align:start}
- #oa .cal-grid>b{display:none}
- #oa .cal-grid>div{margin:4px 0;padding:9px}
+#oa .cal-editor .cal-gap{background:var(--bad);color:var(--on-bad)}
+#oa .cal-grid .cal-flex{background:var(--leave);color:var(--on-leave)}
+#oa .month-detail summary{padding:10px 0;color:var(--link)}
+#oa .month-detail table{min-width:570px}
+#oa .pick-saturdays{margin:auto;max-width:min(94vw,430px)}
+#oa .pick-saturdays label{display:flex;align-items:center;gap:12px}
+#oa .pick-saturdays input{width:20px;height:20px;min-height:20px;margin:0;accent-color:var(--action)}
+#oa .pick-saturdays .save:disabled{background:var(--off);color:var(--on-off)}
+@media(max-width:1080px){#oa .template-layout{grid-template-columns:minmax(0,1fr)}#oa .summary-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+ #oa .summary-filter{grid-template-columns:minmax(0,1fr)}
+ #oa .cal-grid{gap:2px;font-size:11px}
+ #oa .template-layout>div{padding:6px}
+ #oa .template-layout .cal-weekly input[type=time]{min-width:85px;padding:0}
+ #oa .template-layout .cal-weekly :is(td,th){padding:3px}
+ #oa .policy-list table{min-width:465px}
 }
 #oa .lv-editor p{line-height:1.8}
 #oa .lv-tick{display:inline-flex!important;align-items:center;gap:6px;margin:3px 0;font-weight:normal}
@@ -56,8 +77,6 @@
 #oa .lv-chip{display:inline-block;margin:2px;padding:2px 9px;border-radius:6px;background:var(--leave);color:var(--on-leave);font-size:13px}
 #oa .lv-chip.own{background:var(--leave);color:var(--on-leave)}
 #oa .cal-audience{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px}
-#oa .cal-times.three{grid-template-columns:repeat(3,minmax(0,1fr)) auto}
-@media(max-width:950px){#oa .cal-times.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #oa .lv-table .lv-tick{white-space:nowrap}
 #oa .lv-table td select{min-width:165px}
 
@@ -94,4 +113,12 @@
  #oa .cal-split td:nth-child(3){grid-column:2;grid-row:2}
  #oa .cal-split td:nth-child(4){grid-column:1;grid-row:2;color:var(--muted)}
  #oa .cal-split td:last-child{grid-column:3;grid-row:1/3}
+}
+
+#oa .month-detail tbody th{position:static;background:var(--panel)}
+#oa .month-detail tr[aria-selected=true]>*{background:var(--selected);color:var(--link)}
+#oa .cal-split .cal-duty button[data-value^="choose|"]{color:var(--link)}
+@media(max-width:600px){
+ #oa .cal-grid button{min-width:0;font-size:12px;overflow-wrap:anywhere}
+ #oa .cal-grid button small{font-size:10px;line-height:1.4}
 }

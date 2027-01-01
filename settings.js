@@ -87,8 +87,18 @@ function fields(){
  return selectField('الجدول','plan',c.plans.map((x,i)=>[i,x.name||tr('جدول ','Schedule ')+(i+1)]),selectedPlan)+button('＋ جدول جديد','addPlan')+button('＋ عطلة','holiday')+(c.plans.length?button('حذف الجدول','removePlan'):'')+
  '<div class="pair">'+input('اسم المجموعة أو المناسبة','title','text',p.name||tr('جدول ','Schedule ')+(selectedPlan+1))+num('الأولوية · الأعلى يُطبّق أولاً','priority',p.priority??0,999)+input('من','from','date',p.from)+input('إلى','to','date',p.to)+'</div>'+
  '<div class="days">'+['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'].map((n,i)=>'<label><input type="checkbox" name="weekday" value="'+i+'" '+(p.days.includes(i)?'checked':'')+'>'+n+'</label>').join('')+'</div>'+
- (p.shifts.length?p.shifts.map(([a,b],i)=>'<div class="pair">'+input('بداية الفترة '+(i+1),'start','time',a)+input('النهاية','finish','time',b)+'</div>').join(''):'<p>عطلة بلا فترات عمل</p>')+button('إضافة فترة','addShift')+(p.shifts.length?button('حذف آخر فترة','removeShift'):'')+'<h3>الموظفون المشمولون</h3>'+people(p.staff);
- case 2:return '<div class="pair">'+num('سماح الحضور بالدقائق','late',c.late,120)+num('سماح الانصراف بالدقائق','early',c.early,120)+num('نافذة التسجيل بالدقائق','window',c.window,240,1)+num('مدة الاعتماد على الخادم بالأيام','validity',c.validity,730,1)+'</div><p>قد يحذف المتصفح ملف الاعتماد قبل انتهاء المدة، وقد يلزم طلب اعتماد جديد. يحدّ Chrome صلاحية الملف إلى 400 يوم.</p>'+button('حدود المغادرات في الإجازات والمغادرات','panel',5);
+ (p.shifts.length?p.shifts.map(([a,b])=>'<div class="pair">'+input('بداية الدوام','start','time',a)+input('نهاية الدوام','finish','time',b)+'</div>').join(''):'<p>عطلة</p>')+'<h3>الموظفون المشمولون</h3>'+people(p.staff);
+ case 2:{
+   const policies=[
+     ['late','سماح الحضور بالدقائق',120,0,'يُحتسب التأخير الزائد بعد مرور هذه الدقائق من بداية الدوام.'],
+     ['early','سماح الانصراف بالدقائق',120,0,'لا يُعدّ الانصراف مبكرًا ضمن هذه الدقائق قبل نهاية الدوام.'],
+     ['window','نافذة التسجيل بالدقائق',240,1,'تفتح نافذة الحضور قبل بداية الدوام بهذه المدة وتستمر نافذة الانصراف بعدها حتى هذه المدة من نهاية الدوام.'],
+     ['validity','مدة اعتماد المتصفح بالأيام',730,1,'مدة الاعتماد على الخادم. قد يحذف المتصفح ملف الاعتماد مبكرًا، ويحدّ Chrome صلاحيته إلى 400 يوم.']
+   ];
+   return '<div class="cal-scroll policy-list"><table><thead><tr>'+['اسم السياسة','القيمة','الشرح'].map(x=>'<th>'+ui(x)+'</th>').join('')+'</tr></thead><tbody>'+
+     policies.map(([key,name,max,min,help])=>'<tr><th scope="row">'+ui(name)+'</th><td>'+num('<span class="sr">'+ui(name)+'</span>',key,c[key],max,min)+'</td><td>'+ui(help)+'</td></tr>').join('')+
+     '</tbody></table></div>'+button(ui('حدود المغادرات في الإجازات والمغادرات'),'panel',5);
+ }
  case 3:return '<p>اختر موظفين لهم جدول عمل. يسري الاختيار في وضع التجربة فقط.</p>'+people(c.pilot);
  case 4:return selectField('المسؤول','scopeUser',settings.staff.map(u=>[u.uid,u.name]),scopeUser)+'<p>حدّد الموظفين الذين يحق للمسؤول متابعتهم ضمن صلاحيات دوره في إدارة المستخدمين.</p>'+people(c.scope[scopeUser]||[]);
  case 5:return leaveEditor.render();
@@ -111,6 +121,10 @@ function mounted(){
    const pane=f.querySelector('.cal-duty:not([hidden])');
    if(pane)pane.querySelector('.warn').hidden=!pane.querySelector('[value=season]:checked')||!!pane.querySelector('[type=checkbox]:checked');
  };
+ if(f.querySelector('#cal-staff-search')){
+   calendarEditor.filterStaff(f);
+   f.oninput=ev=>{if(ev.target.id==='cal-staff-search')calendarEditor.filterStaff(f);};
+ }
  signature=formValues(f);
 }
 function collect(){
@@ -180,7 +194,7 @@ function timeline(){
   const t=cal.templates.find(x=>x.id===g.template);
   return '<div class="year-track"><b>'+esc(g.name)+'</b><div>'+(t?band(t,'action'):'')+
     cal.holidays.filter(h=>!h.groups?.length||h.groups.includes(g.id)).map(h=>band(h,h.kind==='season'?'season':'official')).join('')+
-    cal.duties.filter(x=>x.group===g.id).map(x=>band(x,'leave')).join('')+'</div></div>';
+    cal.duties.filter(x=>x.group===g.id).map(x=>x.saturday?calendarEditor.dutyDates(x,year).map(d=>band({...x,from:d,to:d},'leave')).join(''):band(x,'leave')).join('')+'</div></div>';
  }).join('')+'<p class="swatches">'+[['action','نموذج الدوام'],['official','عطلة رسمية'],['season','عطلة مرصودة'],['leave','تكليف']].map(([k,v])=>'<i class="band-'+k+'"></i>'+ui(v)).join('')+'</p>';
 }
 function setup(){
@@ -206,7 +220,7 @@ function validateModel(){
  if(!(s.radius>=1&&s.radius<=5000&&s.accuracy>=1&&s.accuracy<=500))return [0,'تحقق من نصف القطر ودقة الموقع'];
  for(const [i,p] of c.plans.entries()){
   if(!p.name||!p.from||!p.to||p.to<p.from||!p.days.length||!p.staff.length||p.shifts.some(([a,b])=>!a||!b||a===b)){
-    selectedPlan=i;return [1,'أكمل اسم الجدول والتواريخ والأيام والموظفين وتحقق من الفترات'];
+    selectedPlan=i;return [1,'أكمل اسم الجدول والتواريخ والأيام والموظفين وتحقق من ساعات الدوام'];
   }
  }
  if(!calendarLinks(c)&&c.mode==='pilot'&&(!c.pilot.length||c.pilot.some(id=>!c.plans.some(p=>p.shifts.length&&p.staff.includes(id)))))return [3,'اختر مشاركين لديهم جداول عمل'];
@@ -232,7 +246,15 @@ async function click(b,value,e,ref){
    redraw();return;
  }
  case 'leave':collect();if(e==='check'&&blockedDeparture())return;await leaveEditor.act(e,ref);redraw();return;
- case 'cal':collect();await calendarEditor.act(e,ref);redraw();
+ case 'cal':
+   if(e==='detail'){
+     const pane=root.querySelector('.month-detail');pane.open=true;
+     pane.querySelectorAll('[data-date]').forEach(row=>row.setAttribute('aria-selected',String(row.dataset.date===ref)));
+     pane.querySelector('[aria-selected=true]')?.scrollIntoView({block:'center'});return;
+   }
+   collect();
+   if(e==='choose')return calendarEditor.chooseDates(root,redraw);
+   await calendarEditor.act(e,ref);redraw();
    if(e==='add'||e==='index')root.querySelector('.cal-duty:not([hidden]) [name^=cal-name]')?.focus();
    return;
  case 'year':collect();year+=Number(value);redraw();return;
@@ -250,11 +272,6 @@ async function click(b,value,e,ref){
    selectedPlan=model.plans.push(p)-1;redraw();return;
  }
  case 'removePlan':if(confirm(ui('حذف الجدول من المسودة؟'))){model.plans.splice(selectedPlan,1);selectedPlan=0;redraw();}return;
- case 'addShift':case 'removeShift':{
-   collect();const shifts=model.plans[selectedPlan].shifts;
-   if(b.dataset.op==='addShift')shifts.push(['','','school']);else shifts.pop();
-   redraw();return;
- }
  case 'draft':{
    collect();const r=await api('draft',{settings:model,version:settings.version,revision:settings.revision||0});
    settings.revision=r.revision;settings.draft=cloneSettings(model);if([5,7].includes(panel))redraw();root.querySelector('#feedback').textContent='تم حفظ المسودة دون تغيير الدوام المنشور';return;
@@ -287,6 +304,10 @@ function change(t){
  }
  if(panel===5&&leaveEditor.redraws(t.name)){
    leaveEditor.change(t,root.querySelector('#oaeditor'),formValues(root.querySelector('#oaeditor'))!==signature);redraw();return;
+ }
+ if(panel===7&&/^cal-(saturday|firstMonth|lastMonth)/.test(t.name)){
+   const choose=t.value==='chosen'||(t.name.startsWith('cal-firstMonth')&&t.closest('.cal-duty').querySelector('[name^=cal-saturday]').value==='chosen');
+   redraw();if(choose)calendarEditor.chooseDates(root,redraw);return;
  }
  if(panel===7&&t.closest('.cal-duty')){calendarEditor.refreshListing(root.querySelector('#oaeditor'));return;}
  if(panel===7&&t.name.startsWith('cal-off')){collect();redraw();return;}

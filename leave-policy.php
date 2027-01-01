@@ -2,6 +2,8 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
+require_once __DIR__.'/saturday.php';
+
 // Leave rules resolve in three layers: employee exception, then the policy of the
 // employee or group, then the definition of the leave type. Configurations without a
 // `leave` section keep their per-employee balances exactly as before.
@@ -185,6 +187,7 @@ function conversions($requests,$loadEvents){
 }
 // One projection for balances, conversions and pay. Nothing derived is stored.
 function leaveAccount($cfg,$e,$year,$extra=[]){
+    $live=$cfg;
     $start=$cfg['reviewStart']??'';
     $p=leavePeriod($cfg,$year);
     if($p['to']<today())$cfg=workPolicy($cfg,$p['to']);
@@ -226,6 +229,11 @@ function leaveAccount($cfg,$e,$year,$extra=[]){
         if($r['status']==='approved')$out[$k]['unpaid']+=($r['classification']??'paid')==='unpaid'?$units:$over;
         if($r['day']<=$ends[$k])$early[$k]=($early[$k]??0)+$units-$over;
     }
+    $saturdays=saturdayDebits($live,$e,$p,$rules,$out);
+    foreach($saturdays as $entry){
+        $k=$entry['category'];
+        if($entry['day']<=$ends[$k])$early[$k]=($early[$k]??0)-$entry['units'];
+    }
     $room=[];
     foreach($out as $k=>&$b){
         if($reached>$ends[$k])$b['expired']=max(0,$b['carry']-($early[$k]??0));
@@ -255,9 +263,10 @@ function leaveAccount($cfg,$e,$year,$extra=[]){
         if($b)$out[$k]['unpaid']+=$item['unpaid'];
     }
     unset($item);
-    foreach($out as $k=>&$b)$b['available']=$b['classification']==='duty'||$b['open']?0:$room[$k];
+    // Apply the debit after conversions so a shortage never becomes unpaid leave.
+    foreach($out as $k=>&$b)$b['available']=$b['classification']==='duty'||$b['open']?0:$room[$k]-($b['saturdayDeducted']??0);
     unset($b);
-    return ['period'=>$p,'balance'=>$out,'converted'=>$converted];
+    return ['period'=>$p,'balance'=>$out,'converted'=>$converted,'saturdays'=>$saturdays];
 }
 // Units of a day and seconds of unpaid departures. Amounts of money stay in payroll.
 function payEffects($c,$e,$from,$to){
@@ -282,7 +291,7 @@ function payEffects($c,$e,$from,$to){
     foreach(rows('verdict',$e,$from,$to) as $r)if($r['subject']==='absence')$absences[$r['day']]=$r['outcome'];
     foreach($absences as $d=>$outcome){
         // A later punch, correction or approved leave replaces the absence.
-        if(exemptCharge($c,$e,$d)||dayNotice($e,$d)!=='normal'||$outcome!=='unexcused'||rows('event',$e,$d,$d)||!schedule($c,$e,$d))continue;
+        if(exemptCharge($c,$e,$d)||dayNotice($e,$d)!=='normal'||$outcome!=='unexcused'||rows('event',$e,$d,$d)||!schedule($c,$e,$d,$cal)||isset($cal['saturday']))continue;
         foreach($list as $r)if($r['day']===$d&&$r['status']==='approved'&&in_array($r['type'],['leave','correction'],true))continue 2;
         $add($d,'absent',1);
     }
@@ -356,7 +365,9 @@ function fixedHolidays($c,$e,$d){
 }
 function leaveInfo($c,$e,$d){
     $policy=policyOf($c,$e);
-    return ['period'=>leavePeriod($c,$d),'policy'=>$policy['name']??'','basis'=>$policy['basis']??'',
+    $first=substr($d,0,7).'-01';
+    $saturday=saturdayMonths($c,$e,$first,date('Y-m-t',strtotime($first)))[$first]??null;
+    return ['saturday'=>$saturday,'period'=>leavePeriod($c,$d),'policy'=>$policy['name']??'','basis'=>$policy['basis']??'',
         'fixed'=>($policy['basis']??'')==='fixed'?['target'=>fixedTarget($c,$e,$policy,$d)]+fixedHolidays($c,$e,$d):null,
         'permits'=>array_values(array_map(fn($p)=>array_intersect_key($p,array_flip(['id','name','mode','pay'])),permitTypes($c))),
         'limits'=>permissionLimits($c,$e),'usage'=>permissionUsage($e,$d),'convert'=>convertRule($c,$e)];
@@ -427,7 +438,7 @@ function validateLeaveSetup($c){
             $daily=$p['limits']['daily']??$c['permissions']['daily']??1;
             // A zero daily cap is unlimited, as in request admission.
             $first=($rule['count']??0)+1;
-            check(!$daily||$first===1||$first<=$daily,"سياسة «$title» · الحد اليومي $daily والتحويل يبدأ عند المغادرة رقم $first. ارفع الحد إلى $first أو خفّض عدد المغادرات قبل التحويل.");
+            check(!$daily||$first===1||$first<=$daily,"سياسة «{$title}» · الحد اليومي $daily والتحويل يبدأ عند المغادرة رقم $first. ارفع الحد إلى $first أو خفّض عدد المغادرات قبل التحويل.");
         }
     }
     foreach($member as $e=>$ids){
@@ -478,8 +489,8 @@ function dayVerdict($e,$d,$subject){
     return last(array_filter(rows('verdict',$e,$d,$d),fn($r)=>$r['subject']===$subject));
 }
 // No absence is proposed before recording started, or for someone outside the pilot.
-function recordingOn($c,$e,$d){
-    if($d<($c['reviewStart']??'')||dayNotice($e,$d)!=='normal')return false;
+function recordingOn($c,$e,$d,$notice=null){
+    if($d<($c['reviewStart']??'')||($notice??dayNotice($e,$d))!=='normal')return false;
     static $first=[];
     $key=$c['_version']??0;
     if(!$key||!isset($first[$key]))$first[$key]=rows('config')[0]['day']??'';
@@ -503,7 +514,7 @@ function dayExceptions($c,$d,$scoped){
                 $list=requests($e,$date,$date);
                 foreach($list as $r)if($r['type']==='permission'&&$r['status']==='approved'&&!empty($r['convert']))$convertible[$e]=true;
                 if(!recordingOn($c,$e,$date))continue;
-                if(!($slots=schedule($c,$e,$date)))continue;
+                if(!($slots=schedule($c,$e,$date,$cal))||isset($cal['saturday']))continue;
                 if(!absenceWindowEnded($slots,$c,$today))continue;
                 foreach($list as $r)if($r['status']==='pending'||($r['status']==='approved'&&in_array($r['type'],['leave','correction'],true)))continue 2;
                 if(!in_array(period($e,$date)['stage']??'open',['open','reopen'],true))continue;
@@ -543,7 +554,7 @@ function decideDay($c,$e,$d,$p){
     check($d<today(),'يُتخذ القرار بعد انتهاء اليوم');
     if($subject==='absence'){
         $units=1;
-        check(recordingOn($c,$e,$d)&&($slots=schedule($c,$e,$d))&&absenceWindowEnded($slots,$c),'لا يوجد دوام مطلوب في هذا التاريخ',409);
+        check(recordingOn($c,$e,$d)&&($slots=schedule($c,$e,$d,$cal))&&!isset($cal['saturday'])&&absenceWindowEnded($slots,$c),'لا يوجد دوام مطلوب في هذا التاريخ',409);
         check(!rows('event',$e,$d,$d),'توجد حركة مسجلة في هذا اليوم',409);
         foreach(requests($e,$d,$d) as $r)
             check($r['status']!=='pending'&&($r['status']!=='approved'||!in_array($r['type'],['leave','correction'],true)),'يوجد طلب معلّق أو معتمد لهذا اليوم. راجعه أولاً.',409);

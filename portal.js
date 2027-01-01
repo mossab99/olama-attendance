@@ -280,10 +280,11 @@ function compactBalances(view){
  const lines=Object.entries(view.balance||{}).map(([key,b])=>{
    const total=b.opening+b.earned+b.carry+b.adjusted-b.expired;
    return row(leaveLabel(key),b.classification==='duty'?ui('مهمة رسمية'):b.open?tr('مفتوح','Open'):
-     b.over==='unpaid'&&b.available<=0?tr('مخصومة من الأجر','Unpaid'):b.available+tr(' متاح من ',' available of ')+total);
+     b.over==='unpaid'&&b.available===0?tr('مخصومة من الأجر','Unpaid'):b.available+tr(' متاح من ',' available of ')+total);
  }).join('');
  return '<div class="line"><h3>'+ui('أرصدتي')+'</h3>'+button(ui('التفاصيل'),'tab','account','more-balance')+'</div><section class="balance-lines">'+
    (lines||ui('لم تُحدّد أرصدة. راجع شؤون الموظفين.'))+
+   (info?.saturday?row(tr('السبت هذا الشهر','Saturday duty this month'),info.saturday.completed+tr(' من ',' of ')+info.saturday.required):'')+
    (info?.fixed?row(ui('عطلك المرصودة'),info.fixed.planned+tr(' من ',' of ')+info.fixed.target):'')+
    (info?row(tr('مغادرات هذا الشهر','Departures this month'),info.usage.count+(info.limits.count?tr(' من ',' of ')+info.limits.count:'')):'')+
    (view.deducted>0?'<div class="deducted">'+row(ui('أيام مخصومة هذا الشهر'),view.deducted)+'</div>':'')+'</section>';
@@ -307,8 +308,8 @@ const purposeLabel=r=>ui(r.permitName||r.name||purposes[r.purpose]||r.purpose);
 const parts={full:'يوم كامل',first:'النصف الأول',last:'النصف الثاني'};
 const kinds={paid:'مدفوعة',unpaid:'غير مدفوعة',duty:'مهمة رسمية'};
 function balances(data,e=''){
- return Object.entries(data).map(([k,b],i)=>card('<div class="line"><b>'+esc(leaveLabel(k))+'</b><span class="badge">'+(b.classification==='duty'?'مهمة رسمية':b.open?tr('رصيد مفتوح','Open'):b.over==='unpaid'&&b.available<=0?tr('مخصومة من الأجر','Deducted from pay'):tr('متاح '+b.available+' يوم',b.available+' days available'))+'</span></div>'+
- '<p>'+tr('افتتاحي ','Opening ')+b.opening+' · '+tr('مكتسب ','Earned ')+b.earned+' · '+tr('مرحّل ','Carried over ')+b.carry+' · '+tr('منتهي ','Expired ')+b.expired+' · '+tr('تسويات ','Adjustments ')+b.adjusted+'</p><small>'+tr('محجوز ','Reserved ')+b.pending+' · '+tr('مستخدم ','Used ')+b.approved+(b.converted?' · '+tr('منها مغادرات محوّلة ','Incl. converted departures ')+b.converted:'')+(b.unpaid?' · '+tr('أيام مخصومة ','Deducted days ')+b.unpaid:'')+'</small>'+
+ return Object.entries(data).map(([k,b],i)=>card('<div class="line"><b>'+esc(leaveLabel(k))+'</b><span class="badge">'+(b.classification==='duty'?'مهمة رسمية':b.open?tr('رصيد مفتوح','Open'):b.over==='unpaid'&&b.available===0?tr('مخصومة من الأجر','Deducted from pay'):tr('متاح '+b.available+' يوم',b.available+' days available'))+'</span></div>'+
+ '<p>'+tr('افتتاحي ','Opening ')+b.opening+' · '+tr('مكتسب ','Earned ')+b.earned+' · '+tr('مرحّل ','Carried over ')+b.carry+' · '+tr('منتهي ','Expired ')+b.expired+' · '+tr('تسويات ','Adjustments ')+b.adjusted+'</p><small>'+tr('محجوز ','Reserved ')+b.pending+' · '+tr('مستخدم ','Used ')+b.approved+(b.saturdayDeducted?' · '+tr('خصم السبت ','Saturday deduction ')+b.saturdayDeducted:'')+(b.converted?' · '+tr('منها مغادرات محوّلة ','Incl. converted departures ')+b.converted:'')+(b.unpaid?' · '+tr('أيام مخصومة ','Deducted days ')+b.unpaid:'')+'</small>'+
  (e&&!b.open&&b.classification!=='duty'?button('تسوية الرصيد','adjust',e+'|'+i):''))).join('')||'<p>لم تُحدّد أرصدة. راجع شؤون الموظفين.</p>';
 }
 function transportBoard(){
@@ -510,7 +511,7 @@ function clearFilters(){queueStatus='pending';queueType='all';queueOrder='oldest
 const reportTypes={all:'كل الحالات',attention:'تحتاج متابعة',exit:'خروج غير مسجّل',present:'سجّل الحضور',missing:'دخول غير مسجّل',late:'تأخر بعد السماح',leave:'إجازة',open:'دوام جارٍ',pending:'طلبات معلّقة',conflict:'تعارض التكليف',extra:'وقت إضافي',none:'بلا جدول'};
 function flags(r){
  const due=r.credited||r.leave?[]:r.slots.filter(s=>(!r.excluded||s.in)&&(s.authorizedStart||s.start)<=report.cutoff);
- const missing=!r.absence&&due.some(s=>!s.in);
+ const missing=!r.calendar?.saturday&&!r.absence&&due.some(s=>!s.in);
  const exit=!r.excluded&&!r.credited&&r.slots.some(s=>s.in&&!s.out&&(s.authorizedFinish||s.finish)<report.cutoff);
  return {attention:!r.excluded&&(r.status==='gap'||missing||exit||r.conflict||r.pending>0),exit,present:!!due[0]?.in&&due[0].in<=report.cutoff,missing,late:r.beyond>0,leave:r.leave,
  open:r.slots.some(s=>s.in&&!s.out),pending:r.pending>0,conflict:r.conflict,extra:r.extra>0,none:!r.slots.length&&!r.leave};
@@ -922,7 +923,7 @@ function request(type,e='',ref='',key='0-in'){
  const fields=input('التاريخ','day','date',e?date:ref?state.day.d:state.today)+
  (type==='correction'?choose('الحركة','movement',[...new Set([movement,'in','out','exit','return',...Array.from({length:Math.min(9,state.leaveInfo?.limits.daily||1)-1},(_,i)=>['exit'+(i+2),'return'+(i+2)]).flat()])])+input('الوقت','clock','time',time(state.now)):'')+
  (type==='permission'?'<p>'+(state.leaveInfo?permitRules(state.leaveInfo):'')+'</p>'+selectField('نوع المغادرة','purpose',state.leaveInfo?.permits.map(p=>[p.id,p.name+(p.pay==='unpaid'?' · مخصومة':'')])||Object.entries(purposes),'personal')+input('من','start','time')+input('إلى','finish','time'):'')+
- (['permission','correction'].includes(type)?input('رقم الفترة (الأولى 0)','slot','number',slot,'min="0"'):'')+
+ (['permission','correction'].includes(type)?(state.day.slots.length>1||Number(slot)>0?input('رقم الفترة (الأولى 0)','slot','number',slot,'min="0"'):'<input type="hidden" name="slot" value="0">'):'')+
  (type==='leave'?input('حتى تاريخ','until','date',state.today)+selectField('نوع الإجازة','category',Object.entries(state.balance).map(([k,b])=>[k,leaveLabel(k)+' · '+(b.classification==='duty'?'مهمة رسمية':b.classification==='unpaid'||(b.over==='unpaid'&&b.available<=0)?'مخصومة من الأجر':b.open?'رصيد مفتوح':'متاح '+b.available)+(b.evidence?' · وثيقة مطلوبة':'')]),'')+selectField('مدة الإجازة','part',Object.entries(parts),'full')+'<label>وثيقة خاصة · PNG أو JPEG<input type="file" name="document" accept="image/png,image/jpeg"></label>':'')+
  (type==='overtime'?input('الدقائق','minutes','number','','min="1"'):'');
  if(type==='leave'&&!Object.keys(state.balance).length)throw Error('لم تُحدّد أنواع الإجازة لهذا الحساب. راجع شؤون الموظفين.');
@@ -1137,7 +1138,7 @@ root.onclick=ev=>{
    const warning=gaps.length?'<p>أيام بلا جدول لن تحسب كغياب</p><bdi>'+esc(gaps.join(', '))+'</bdi><label><input type="checkbox" required name="reviewedDates" value="'+esc(gaps.join(','))+'">راجعت التواريخ وأؤكد عدم وجود تكليف</label>':'';
    return sheet(L(ref)+' · '+date.slice(0,7),warning,data=>api('period',{...payload,...data}));
  }
- case 'refreshRecipients':case 'removeRecipients':case 'leave':case 'cal':case 'panel':case 'all':case 'none':case 'addPlan':case 'holiday':case 'removePlan':case 'addShift':case 'removeShift':case 'draft':case 'publish':case 'year':case 'policy':case 'destination':return editor.click(b,value,e,ref);
+ case 'refreshRecipients':case 'removeRecipients':case 'leave':case 'cal':case 'panel':case 'all':case 'none':case 'addPlan':case 'holiday':case 'removePlan':case 'draft':case 'publish':case 'year':case 'policy':case 'destination':return editor.click(b,value,e,ref);
  case 'trip':case 'manual':return tripForm(value,b.dataset.op==='manual');
  case 'replace':case 'cancel':case 'cancelSeries':{
    const t=report.board.find(x=>String(x.id)===value),operation=b.dataset.op;
@@ -1148,7 +1149,7 @@ root.onclick=ev=>{
  }
  case 'ledger':{
   const data=await api(query('ledger',{employee:value,day:date}));
-  const names={excluded:'مستثناة من الاحتساب',reserved:'حجز',consumed:'استخدام',released:'تحرير',reversed:'عكس',recommended:'توصية',adjusted:'تسوية',converted:'تحويل مغادرة'};
+  const names={saturday:tr('خصم تكليف السبت','Saturday deduction'),excluded:'مستثناة من الاحتساب',reserved:'حجز',consumed:'استخدام',released:'تحرير',reversed:'عكس',recommended:'توصية',adjusted:'تسوية',converted:'تحويل مغادرة'};
   nameLeaves(data.balance);
   const dialog=document.createElement('dialog');
   dialog.innerHTML=button('إغلاق','dismiss')+'<h2>حركات الرصيد · '+esc(data.period.label)+'</h2>'+balances(data.balance)+data.entries.map(x=>card('<b>'+names[x.operation]+' · '+esc(ui(x.name))+' · '+x.units+tr(' يوم',' days')+(x.over?' · '+tr('مخصوم ','Deducted ')+x.over:'')+'</b><p>'+esc(x.day)+(x.ref?' · #'+x.ref:'')+'</p>')).join('');

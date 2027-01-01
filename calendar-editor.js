@@ -1,6 +1,6 @@
 // HR editor. Only the PHP resolver decides which shifts actually apply.
 window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,settings,today,staff,model}){
- const names={groups:'تعريف المجموعات',members:'ربط الموظفين',types:'أنواع الدوام',templates:'نماذج الدوام',holidays:'عطل الموظفين',duties:'التكليفات',service:'فترات الخدمة',preview:'تقويم الشهر'};
+ const names={groups:'تعريف المجموعات',members:'ربط الموظفين',types:'أنواع الدوام',templates:'نماذج الدوام',holidays:'عطل الموظفين',duties:'التكليفات',service:'فترات الخدمة',preview:'ملخص دوام الموظف'};
  const kinds={weekly:'دوام اعتيادي',season:'موسمي',holiday:'عطلة رسمية',exception:'دوام استثنائي'};
  const days=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
  const types={work:'دوام',gap:'بلا جدول',inactive:'خارج الخدمة',holiday:'عطلة',rest:'راحة'};
@@ -79,14 +79,20 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
      field('بدء الخدمة','from',row.from,'date')+field('آخر يوم خدمة · اختياري','to',row.to,'date')+
      '<p>بدون فترات مسجلة يبقى الدوام حسب الجدول. أضف فترة مستقلة لكل إعادة تعيين.</p>';
    let html=field('الاسم','name',row.name);
-   if(tab==='templates')return html+select('نوع الدوام','type',[['','اختر النوع'],...rules.types.map(x=>[x.id,x.name])],row.type)+
-     '<div class="pair">'+field('صالح من','from',row.from||'','date')+field('صالح حتى','to',row.to||'','date')+'</div>'+
-     '<div class="cal-scroll cal-weekly"><table><thead><tr><th>اليوم</th><th>بداية الدوام</th><th>نهاية الدوام</th><th>عطلة</th><th>الفترات</th></tr></thead><tbody>'+
-     row.week.map((shifts,i)=>{
-       const cells=col=>(shifts.length?shifts:[['','']]).map((s,j)=>'<input aria-label="'+days[i]+(col?' نهاية':' بداية')+'" type="time" name="cal-'+(col?'b':'a')+i+'-'+j+'" value="'+esc(s[col])+'" '+(!shifts.length?'disabled':'')+'>').join('');
-       return '<tr><th scope="row">'+days[i]+'</th><td>'+cells(0)+'</td><td>'+cells(1)+'</td><td><input type="checkbox" aria-label="عطلة '+days[i]+'" name="cal-off'+i+'" '+(!shifts.length?'checked':'')+'></td><td>'+
-        (shifts.length?btn('+ فترة','shift',i):'—')+(shifts.length>1?btn('إزالة الأخيرة','drop',i+':'+(shifts.length-1)):'')+'</td></tr>';
-     }).join('')+'</tbody></table></div><p>النهاية قبل البداية تعني دواماً ليلياً.</p>';
+   if(tab==='templates'){
+     const info=html+select(ui('نوع الدوام'),'type',[['',ui('اختر النوع')],...rules.types.map(x=>[x.id,x.name])],row.type)+
+       field(ui('صالح من'),'from',row.from||'','date')+field(ui('صالح حتى'),'to',row.to||'','date');
+     const week=row.week.map((shifts,i)=>{
+       const off=!shifts.length,legacy=shifts.length>1;
+       const clock=(k,v,label)=>'<input type="time" aria-label="'+ui(days[i])+' '+ui(label)+'" name="cal-'+k+i+'-0" value="'+esc(v||'')+'" '+(off||legacy?'disabled':'')+'>';
+       return '<tr><th scope="row">'+ui(days[i])+'</th><td>'+clock('a',shifts[0]?.[0],'بداية')+'</td><td>'+clock('b',shifts[shifts.length-1]?.[1],'نهاية')+
+         '</td><td><label><input type="checkbox" aria-label="'+ui('عطلة')+' '+ui(days[i])+'" name="cal-off'+i+'" '+(off?'checked':'')+(legacy?' disabled':'')+'></label></td></tr>'+
+         (legacy?'<tr><td colspan="4">'+ui('جدول سابق')+' <bdi>'+esc(shifts.map(x=>x[0]+'–'+x[1]).join(' / '))+'</bdi>'+btn(tr('تحويل لدوام متصل','Make continuous'),'continuous',i)+'</td></tr>':'');
+     }).join('');
+     return '<div class="template-layout"><div><h3>'+tr('تفاصيل الأسبوع','Weekly schedule')+'</h3><div class="cal-scroll cal-weekly"><table><thead><tr>'+
+       ['اليوم','بداية الدوام','نهاية الدوام','عطلة'].map(x=>'<th>'+ui(x)+'</th>').join('')+'</tr></thead><tbody>'+week+'</tbody></table></div></div>'+
+       '<div class="template-info"><h3>'+tr('تفاصيل النموذج','Template details')+'</h3>'+info+'<p>'+ui('النهاية قبل البداية تعني دواماً ليلياً.')+'</p>'+btn(ui('حذف نموذج الدوام'),'remove')+'</div></div>';
+   }
    const choices=list=>[['','اختر'],...list.map(x=>[x.id,x.name])];
    return html+select('النوع','kind',Object.entries(kinds),row.kind)+
      select('المجموعة','group',choices(rules.groups),row.group)+
@@ -110,15 +116,74 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
    }
    return '<div class="line">'+btn(ui('السابق'),'shiftMonth',-1)+'<bdi>'+stripMonth+'</bdi>'+btn(ui('التالي'),'shiftMonth',1)+'</div><div class="cal-strip">'+cells.join('')+'</div>';
  }
+ const saturdayNames={
+   regular:tr('تكليف عادي','Regular duty'),two:tr('سبتان على الأقل بالشهر','At least two Saturdays'),
+   chosen:tr('سبتان محددان','Two selected Saturdays'),collection:tr('سبتا التحصيل','Collection Saturdays'),one:tr('سبت على الأقل بالشهر','At least one Saturday')
+ };
+ function saturdays(ym){
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym))return [];
+   const dates=[],day=new Date(ym+'-01T12:00:00Z');
+   while(day.toISOString().startsWith(ym)){
+     if(day.getUTCDay()===6)dates.push(day.toISOString().slice(0,10));
+     day.setUTCDate(day.getUTCDate()+1);
+   }
+   return dates;
+ }
+ const monthEnd=ym=>/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)?new Date(Date.UTC(Number(ym.slice(0,4)),Number(ym.slice(5)),0)).toISOString().slice(0,10):'';
+ function collection(ym){
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym))return [];
+   const last=monthEnd(ym),next=new Date(Date.parse(last)+86400000).toISOString().slice(0,7);
+   return [saturdays(ym).filter(d=>d<last).pop(),saturdays(next)[0]];
+ }
+ function dutyDates(r,year){
+   if(r.saturday==='chosen')return r.picks||[];
+   if(r.saturday==='collection')return collection(r.from.slice(0,7));
+   if(!r.saturday)return [];
+   return Array.from({length:12},(_,i)=>saturdays(year+'-'+String(i+1).padStart(2,'0'))).flat().filter(d=>d>=r.from&&d<=r.to);
+ }
+ function saturdayFields(r,i,dates){
+   const mode=r.saturday||'regular',ym=r.from.slice(0,7);
+   const type=select(tr('نوع التكليف','Duty type'),'saturday'+i,Object.entries(saturdayNames),mode);
+   if(mode==='regular')return type+dates;
+   const chosen=mode==='chosen',picks=chosen?r.picks||[]:mode==='collection'?collection(ym):[];
+   const range=mode==='one'||mode==='two';
+   return type+field(ui(range?'من شهر':'الشهر'),'firstMonth'+i,ym,'month')+
+     (range?field(ui('حتى شهر'),'lastMonth'+i,r.to.slice(0,7),'month'):'')+
+     (chosen?'<input type="hidden" name="cal-picks'+i+'" value="'+esc(picks.join(','))+'">'+btn(ui('اختيار السبتين'),'choose',i):'')+
+     (!range?'<p>'+picks.map(d=>'<bdi>'+esc(d)+'</bdi>').join(' · ')+'</p>':'')+
+     '<p class="lv-note">'+tr('يكفي ختم الحضور. يُخصم يوم سنوي لكل سبت ناقص بعد انتهاء الشهر، وقد يصبح الرصيد سالبًا.','Clock-in counts. Each missed Saturday costs one annual leave day after month end, even below zero.')+'</p>';
+ }
+ function chooseDates(root,redraw){
+   const row=rules.duties[index],dates=saturdays(row.from.slice(0,7));
+   if(!dates.length)return;
+   const dialog=document.createElement('dialog');
+   dialog.className='pick-saturdays';
+   dialog.innerHTML='<h2>'+tr('اختر سبتين','Choose two Saturdays')+'</h2>'+dates.map(d=>'<label><input type="checkbox" value="'+d+'" '+(row.picks?.includes(d)?'checked':'')+'>'+ui('السبت')+' <bdi>'+d+'</bdi></label>').join('')+
+     '<button type="button" class="save">'+ui('تأكيد')+'</button><button type="button" class="cancel">'+ui('إلغاء')+'</button>';
+   root.append(dialog);
+   const selected=()=>Array.from(dialog.querySelectorAll('input:checked'),x=>x.value);
+   const save=dialog.querySelector('.save');
+   dialog.onchange=()=>{
+     const count=selected().length;
+     save.disabled=count!==2;
+     dialog.querySelectorAll('input').forEach(x=>x.disabled=count>=2&&!x.checked);
+   };
+   dialog.onchange();dialog.onclose=()=>dialog.remove();
+   dialog.querySelector('.cancel').onclick=()=>dialog.close();
+   save.onclick=()=>{if(selected().length!==2)return;row.picks=selected();dialog.close();redraw();};
+   dialog.showModal();
+ }
  function listing(duty){
    const titles=[labels[tab],'الفترة',duty?'الساعات':'النوع','تشمل','إجراء'];
    const rows=rules[tab].map((r,i)=>{
      const count=1+(Date.parse(r.to)-Date.parse(r.from))/86400000;
+     const period=r.saturday?(['one','two'].includes(r.saturday)?[r.from.slice(0,7),r.to.slice(0,7)]:dutyDates(r)).map(x=>'<bdi>'+esc(x)+'</bdi>').join(' · '):
+       '<bdi>'+esc(r.from)+'</bdi> – <bdi>'+esc(r.to)+'</bdi><small>'+(count>0?count+tr(' يوم',' days'):'—')+'</small>';
      const audience=duty?(r.eid?person(r.eid):groups.find(g=>g.id===r.group)?.name||'—'):
        groups.filter(g=>r.groups?.includes(g.id)).map(g=>g.name).join('، ')||ui('جميع الموظفين');
      const season=r.kind==='season';
-     const type=duty?'<bdi>'+esc(r.start)+' – '+esc(r.finish)+'</bdi>':'<span class="cal-tag cal-'+(season?'season':'official')+'">'+ui(season?'مرصودة':'رسمية')+'</span>';
-     return '<tr aria-selected="'+(index===i)+'"><td>'+(esc(r.name)||ui('بدون اسم')+'<small>'+ui('أدخل الاسم قبل النشر')+'</small>')+'</td><td><bdi>'+esc(r.from)+'</bdi> – <bdi>'+esc(r.to)+'</bdi><small>'+(count>0?count+tr(' يوم',' days'):'—')+'</small></td><td>'+type+'</td><td>'+esc(audience)+'</td><td>'+btn(ui('تعديل'),'index',i)+'</td></tr>';
+     const type=duty?(r.saturday?saturdayNames[r.saturday]+'<br>':'')+'<bdi>'+esc(r.start)+' – '+esc(r.finish)+'</bdi>':'<span class="cal-tag cal-'+(season?'season':'official')+'">'+ui(season?'مرصودة':'رسمية')+'</span>';
+     return '<tr aria-selected="'+(index===i)+'"><td>'+(esc(r.name)||ui('بدون اسم')+'<small>'+ui('أدخل الاسم قبل النشر')+'</small>')+'</td><td>'+period+'</td><td>'+type+'</td><td>'+esc(audience)+'</td><td>'+btn(ui('تعديل'),'index',i)+'</td></tr>';
    }).join('');
    return '<div><div class="cal-scroll"><table><thead><tr>'+titles.map(t=>'<th>'+ui(t)+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+
      (duty?'':'<p>'+ui('إذا وقعت عطلة رسمية داخل عطلة مرصودة تُحتسب رسمية.')+'</p>')+'</div>';
@@ -126,7 +191,7 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
  function definitions(){
    const duty=tab==='duties',dated=tab!=='types';
    const targets=[['','اختر المجموعة أو الموظف'],...groups.map(g=>['g:'+g.id,'مجموعة · '+g.name]),...employees.map(([id,name])=>['e:'+id,'موظف · '+name])];
-   const heading=duty?'يحوّل يوم الراحة أو العطلة إلى دوام رسمي ضمن المدة المحددة. يظل يوم العمل العادي كما هو.':dated?'تسري هذه العطل على دوام الموظفين ولا تغيّر تقويم الطلبة.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
+   const heading=duty?'اختر تكليفًا عاديًا أو تكليف السبت لموظف أو مجموعة. تُستخدم ساعات التكليف في يوم الراحة أو العطلة، وتبقى ساعات العمل المعتادة في يوم الدوام.':dated?'تسري هذه العطل على دوام الموظفين ولا تغيّر تقويم الطلبة.':'عدّل أسماء الأنواع هنا دون تغيير ارتباط النماذج بها.';
    const top='<p>'+ui(heading)+'</p>'+btn(tr('+ إضافة ','+ Add ')+ui(labels[tab]),'add');
    if(dated){
      const panels=rules[tab].map((r,i)=>{
@@ -134,7 +199,7 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
        const target=duty?select(ui('المكلّف'),'target'+i,targets,r.eid?'e:'+r.eid:'g:'+r.group):'';
        const options=['official','season'].map(k=>'<label><input type="radio" name="cal-kind'+i+'" value="'+k+'" '+((r.kind||'official')===k?'checked':'')+'>'+ui(k==='official'?'رسمية: لا تُخصم من رصيد أحد':'مرصودة: تُحتسب من استحقاق المعلمين والسائقين')+'</label>').join('');
        const audience=groups.map((g,j)=>'<label><input type="checkbox" name="cal-audience'+i+'-'+j+'" '+(r.groups?.includes(g.id)?'checked':'')+'>'+esc(g.name)+'</label>').join('');
-       return '<div class="cal-duty" '+(i===index?'':'hidden')+'>'+field(ui(duty?'اسم التكليف':'اسم العطلة'),'name'+i,r.name)+dates+
+       return '<div class="cal-duty" '+(i===index?'':'hidden')+'>'+field(ui(duty?'اسم التكليف':'اسم العطلة'),'name'+i,r.name)+(duty?saturdayFields(r,i,dates):dates)+
          (duty?target+field(ui('من ساعة'),'start'+i,r.start,'time')+field(ui('إلى ساعة'),'finish'+i,r.finish,'time'):
            '<fieldset><legend>'+ui('نوع العطلة')+'</legend>'+options+'</fieldset><fieldset><legend>'+ui('تشمل')+'</legend>'+audience+'</fieldset><p class="lv-note warn" '+(r.kind==='season'&&!r.groups?.length?'':'hidden')+'>'+ui('هذه العطلة المرصودة تشمل الجميع بمن فيهم الإداريون أصحاب الرصيد المرن.')+'</p>')+
          btn(ui('حذف'),'deleteRow',i)+'</div>';
@@ -149,15 +214,38 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
          '<td>'+btn('حذف','deleteRow',i)+'</td></tr>';
      }).join('')+'</tbody></table></div>';
  }
+ let search='';
+ function filterStaff(form){
+   search=form.querySelector('#cal-staff-search').value;
+   const select=form.elements['cal-employee'],q=search.trim().toLowerCase();
+   let first=null;
+   for(const opt of select.options){
+     opt.hidden=!opt.text.toLowerCase().includes(q);
+     if(!opt.hidden&&!first)first=opt;
+   }
+   if(!first||!select.selectedOptions[0]||select.selectedOptions[0].hidden)select.value=first?.value||'';
+   form.querySelector('.summary-result')?.toggleAttribute('hidden',select.value!==eid);
+ }
  function preview(){
-   const active=employees.filter(([id])=>result?.rows.some(x=>x.id===id&&(x.covered??x.work)>0));
-   let html=field('الشهر','month',month,'month')+btn('عرض التقويم','check');
+   const active=employees.filter(([id])=>!result||id===eid||result.rows.some(x=>x.id===id&&(x.covered??x.work)>0));
+   const html='<div class="summary-filter"><label>'+tr('بحث باسم الموظف أو رقمه','Find employee')+'<input type="search" id="cal-staff-search" value="'+esc(search)+'"></label>'+
+     select(ui('الموظف'),'employee',active,eid)+field(ui('الشهر'),'month',month,'month')+btn(ui('عرض التقويم'),'check')+'</div>';
    if(!result)return html;
-   if(!active.length)return html+'<p>لا توجد جداول لهذا الشهر. اختر شهراً آخر.</p>';
-   html+=select('الموظف','employee',active,eid);
-   return html+'<h3>'+esc(person(eid))+' · '+esc(month)+'</h3><div class="cal-grid">'+days.map(d=>'<b>'+d+'</b>').join('')+
-     Object.entries(result.detail).map(([date,d],i)=>'<div class="cal-'+d.type+'" '+(!i?'style="grid-column-start:'+(new Date(date+'T12:00:00').getDay()+1)+'"':'')+'><b>'+date.slice(-2)+'</b> '+types[d.type]+'<br>'+esc(d.name)+d.shifts.map(s=>'<bdi dir="ltr">'+esc(s.slice(0,2).join('–'))+'</bdi>').join('')+'</div>').join('')+
-     '</div>';
+   if(!active.length)return html+'<p>'+ui('لا توجد جداول لهذا الشهر. اختر شهراً آخر.')+'</p>';
+   const entries=Object.entries(result.detail),label=d=>d.saturday?saturdayNames[d.saturday]:ui(types[d.type]);
+   const grid=entries.map(([date,d],i)=>'<button type="button" class="cal-'+(['one','two'].includes(d.saturday)?'flex':d.type)+'" data-op="cal" data-value="detail|'+date+'" '+
+     (!i?'style="grid-column-start:'+(new Date(date+'T12:00:00').getDay()+1)+'"':'')+'><b>'+date.slice(-2)+'</b><small>'+label(d)+'</small></button>').join('');
+   const rows=entries.map(([date,d])=>{
+     const clock=k=>d.shifts.map(x=>'<bdi>'+esc(x[k])+'</bdi>').join('<br>')||'—';
+     const minutes=d.shifts.reduce((sum,[a,b])=>{
+       const n=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+       return sum+(n(b)-n(a)+1440)%1440;
+     },0);
+     return '<tr data-date="'+date+'"><th>'+ui(days[new Date(date+'T12:00:00').getDay()])+' <bdi>'+date+'</bdi></th><td>'+label(d)+'</td><td>'+esc(d.name||'—')+'</td><td>'+clock(0)+'</td><td>'+clock(1)+'</td><td><bdi>'+(minutes?Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0'):'—')+'</bdi></td></tr>';
+   }).join('');
+   return html+'<div class="summary-result"><h3>'+esc(person(eid))+' · '+esc(month)+'</h3><p>'+tr('جدول المسودة قبل الإجازات والجولات. اضغط على يوم لعرض تفاصيل الشهر.','Draft schedule before leave and bus rounds. Select a day for details.')+'</p>'+
+     '<div class="cal-grid">'+days.map(d=>'<b>'+ui(d)+'</b>').join('')+grid+'</div><details class="month-detail"><summary>'+tr('تفاصيل الشهر','Month details')+'</summary><div class="cal-scroll"><table><thead><tr>'+
+     ['اليوم والتاريخ','الحالة','النموذج أو التكليف','البداية','النهاية','الساعات'].map(k=>'<th>'+ui(k)+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details></div>';
  }
  function navigation(destination,enabled=true){
    const people=destination==='people';
@@ -173,13 +261,13 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
    const list=rules[tab],label=labels[tab];
    if(tab!=='rules')html+='<hr>'+btn('+ إضافة '+label,'add');
    if(list.length){
-     html+=select('اختيار '+label,'index',list.map((x,i)=>[i,tab==='service'?person(x.eid)+' '+x.from:x.name||label+' '+(i+1)]),index)+editor(list[index])+btn('حذف '+label,'remove');
+     html+=select('اختيار '+label,'index',list.map((x,i)=>[i,tab==='service'?person(x.eid)+' '+x.from:x.name||label+' '+(i+1)]),index)+editor(list[index])+(tab==='templates'?'':btn('حذف '+label,'remove'));
    }
    return html+'</div>';
  }
  function collect(form){
    const data=new FormData(form),get=k=>data.get('cal-'+k);
-   if(tab==='preview'){month=get('month');eid=get('employee')||eid;return;}
+   if(tab==='preview'){month=get('month');eid=get('employee')||'';return;}
    if(tab==='groups'){
      groups.forEach((g,i)=>{
        g.name=get('groupName'+i).trim();
@@ -200,6 +288,18 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
          r.groups=groups.filter((g,j)=>data.has('cal-audience'+i+'-'+j)).map(g=>g.id);
        }
        if(tab==='duties'){
+         const mode=get('saturday'+i),old=r.saturday;
+         if(mode==='regular'){
+           if(old){r.from=today;r.to=today;}
+           delete r.saturday;delete r.picks;
+         }else{
+           const ym=get('firstMonth'+i)??(r.from||today).slice(0,7);
+           r.saturday=mode;
+           r.from=ym?ym+'-01':'';
+           r.to=monthEnd(['one','two'].includes(mode)?get('lastMonth'+i)??ym:ym);
+           if(mode==='chosen')r.picks=(get('picks'+i)||'').split(',').filter(d=>d&&d.startsWith(ym+'-'));
+           else delete r.picks;
+         }
          const target=get('target'+i);
          r.group=target.startsWith('g:')?target.slice(2):'';
          r.eid=target.startsWith('e:')?target.slice(2):'';
@@ -214,6 +314,7 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
    }
    if(tab==='rules')row.priority=Number(get('priority'));
    if(tab==='templates')row.week=row.week.map((shifts,i)=>{
+     if(shifts.length>1)return shifts;
      const key=row.id+'-'+i;
      if(data.has('cal-off'+i)){
        if(shifts.length)paused.set(key,shifts.map((s,j)=>[get('a'+i+'-'+j),get('b'+i+'-'+j),s[2]]));
@@ -262,14 +363,19 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
      if(!date)throw Error('اختر موظفاً له تاريخ تعيين مسجّل');
      row.from=date;break;
     }
-    case 'shift':row.week[value].push(['','','school']);break;
-    case 'drop':{const [i,j]=value.split(':');row.week[i].splice(j,1);break;}
+    case 'continuous':{
+      const old=row.week[value];
+      if(confirm(ui('تحويل هذا اليوم إلى دوام متصل من أول بداية حتى آخر نهاية؟')))row.week[value]=[[old[0][0],old[old.length-1][1],old[0][2]]];
+      break;
+    }
     case 'view':eid=value;result=await check();break;
     case 'check':{
+      if(!eid&&search)throw Error(ui('لم يُعثر على موظف مطابق'));
       result=await check();
+      if(search)return;
       const covered=result.rows.filter(x=>(x.covered??x.work)>0);
       if(covered.length&&!covered.some(x=>x.id===eid)){
-        eid=covered[0].id;result=await check();
+        search='';eid=covered[0].id;result=await check();
       }
       break;
     }
@@ -289,5 +395,5 @@ window.OlamaCalendar = function({ui=x=>x,tr=a=>a,esc,button,selectField,api,sett
      form.querySelector('.cal-strip').innerHTML=fresh.querySelector('.cal-strip').innerHTML;
    }
  }
- return {render,collect,act,check,navigation,refreshListing,current:()=>tab};
+ return {render,collect,act,check,navigation,filterStaff,dutyDates,chooseDates,refreshListing,current:()=>tab};
 };

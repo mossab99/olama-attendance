@@ -59,6 +59,8 @@ function validate($c){
         }
         foreach($plan['staff'] as $e){
             check(is_string($e)&&knownStaff($e),'موظف غير معروف');
+            if(isset($plan['saturday']))
+                check(annualCategory(entitlements($c,$e))!==null,'حدّد رصيداً سنوياً للموظف قبل تكليف السبت · '.roster()[$e]['name']);
             foreach($plan['days'] as $weekday){
                 check(is_int($weekday)&&$weekday>=0&&$weekday<=6);
                 foreach($seen[$e][$weekday]??[] as [$l,$r,$priority])
@@ -165,7 +167,17 @@ function day($c,$e,$d,?int $now=null){
     $excluded=$d<$start;
     $credited=!$excluded&&$calendar['notice']==='outage'&&hasCredit($e,$d);
     $closure=$calendar['notice']==='closed';
-    $absence=!$excluded&&$calendar['notice']==='normal'&&$slots&&!$leave&&!$partial&&!$events?dayVerdict($e,$d,'absence')['outcome']??null:null;
+    $saturday=isset($calendar['saturday']);
+    if($saturday){
+        $calendar['eligible']=recordingOn($c,$e,$d,$calendar['notice'])&&!$leave&&!$partial;
+        // Keep today's punch window accessible. An unused Saturday is settled
+        // by the monthly leave rule, never by the daily absence workflow.
+        if(!$events&&!$leave&&!$partial&&!$coverage&&!$permissions&&$now>=$slots[0]['finish']){
+            $slots=[];
+            $calendar['type']='rest';
+        }
+    }
+    $absence=!$saturday&&!$excluded&&$calendar['notice']==='normal'&&$slots&&!$leave&&!$partial&&!$events?dayVerdict($e,$d,'absence')['outcome']??null:null;
     $pay=!$excluded&&!$credited&&!$closure&&($leave||$partial||$permissions||$absence)?payEffects($c,$e,$d,$d)[$d]??null:null;
     // A converted day charges a leave unit, so its time away is never a deficit too.
     $converted=$pay['converted']??0;$proposed=$pay['proposed']??0;
@@ -256,6 +268,7 @@ function day($c,$e,$d,?int $now=null){
         foreach($steps as $key=>[$due,$bus]){
             $id="$i-$key";
             if(isset($events[$id]))continue;
+            if($saturday&&!$in&&$key==='out')continue;
             $missing++;
             if($key==='in'&&$out){$missedAction??=$id;continue;}
             if($key==='out'&&$current)continue;
@@ -292,6 +305,10 @@ function day($c,$e,$d,?int $now=null){
     $extra=max(0,$worked-$required);
     $deficit=max(0,$settled-$worked-$credit);
     $approved=min($extra,$approved);
+    if($saturday&&!$events&&!$leave&&!$partial){
+        $missing=$deficit=$required=0;
+        $missedAction=null;
+    }
     if($excluded||$credited){
         $missing=$deficit=$late=$beyond=$early=0;
         $missedAction=null;

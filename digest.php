@@ -60,6 +60,7 @@ function digestItems($c,$d,$allowed){
         if(!$slot||($slot['authorizedStart']??$slot['start'])>$cutoff)continue;
         $in=$slot['in']??0;
         if($row['leave'])$key='leave';
+        elseif(isset($row['calendar']['saturday'])&&(!$in||$in>$cutoff))continue;
         elseif(!$in||$in>$cutoff)$key=isset($slot['morning'])?'boarding':'missing';
         elseif($in>($slot['authorizedStart']??$slot['start'])+$c['late']*60)$key='late';
         else $key='present';

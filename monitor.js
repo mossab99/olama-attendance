@@ -96,7 +96,8 @@ window.OlamaMonitor=function({report,date,button,esc,tr,has,flags,dayLabel,dur,t
      const keys=['excluded','required','worked','leave','absent','late','away','open'];
      const cells=x=>{
        const data=report.month[x.eid];
-       return '<tr><th>'+esc(x.name)+'</th>'+keys.map(k=>'<td><bdi>'+(['late','away'].includes(k)?dur(data[k]):data[k])+'</bdi></td>').join('')+
+       const sat=data.saturday;
+       return '<tr><th>'+esc(x.name)+(sat?'<small>السبت · '+sat.completed+' من '+sat.required+'</small>':'')+'</th>'+keys.map(k=>'<td><bdi>'+(['late','away'].includes(k)?dur(data[k]):data[k])+'</bdi></td>').join('')+
         '<td>'+L(x.stage)+'</td><td>'+button('الكشف','staffInfo',x.eid)+'</td></tr>';
      };
      const grid=rows.map(x=>'<tr><th>'+esc(x.name)+'</th>'+report.month[x.eid].days.map((s,i)=>'<td class="wd-'+esc(s)+'" title="'+esc(dayTypes[s])+'">'+(i+1)+'<span class="sr">'+esc(dayTypes[s])+'</span></td>').join('')+'</tr>').join('');

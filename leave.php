@@ -14,7 +14,12 @@ function validateLeave($c){
     $sameYear=leaveSetup($current)['year']===leaveSetup($c)['year'];
     foreach($people as $e){
         $next=entitlements($c,$e);
-        if($sameYear&&$next==entitlements($current,$e))continue;
+        $previous=entitlements($current,$e);
+        if($sameYear&&$next==$previous)continue;
+        if(annualCategory($previous)!==null&&annualCategory($next)===null){
+            $year=leavePeriod($current,today());
+            check(!saturdayMonths($current,$e,$year['from'],today()),'لا يمكن حذف الرصيد السنوي المرتبط بتكليف السبت خلال سنة الإجازات');
+        }
         $dates=[today()=>true];
         $who=' · '.(roster()[$e]['name']??$e);
         foreach(requests($e) as $req){
@@ -28,7 +33,7 @@ function validateLeave($c){
             if(isset($done[$p['from']]))continue;
             $done[$p['from']]=true;
             foreach(balance($c,$e,$date) as $b)
-                check($b['classification']==='duty'||$b['open']||$b['over']==='unpaid'||$b['available']>=0,'التعديل يتجاوز الرصيد المحجوز أو المستخدم'.$who.' · '.$b['name']);
+                check($b['classification']==='duty'||$b['open']||$b['over']==='unpaid'||$b['available']+($b['saturdayDeducted']??0)>=0,'التعديل يتجاوز الرصيد المحجوز أو المستخدم'.$who.' · '.$b['name']);
         }
     }
     foreach($c['balances']??[] as $e=>$types){
@@ -89,7 +94,7 @@ function leaveRange($c,$e,$d,$p){
     for($date=$d;$date<=$end;$date=date('Y-m-d',strtotime("$date +1 day"))){
         $slots=schedule($c,$e,$date,$calendar);
         check($calendar['type']!=='inactive','تاريخ خارج فترة الخدمة · '.$date);
-        if(!$slots&&!$rule['calendar'])continue;
+        if((!$slots||in_array($calendar['saturday']??'',['one','two'],true))&&!$rule['calendar'])continue;
         editable($e,$date);
         check($part==='full'||count($slots)===1,'نصف اليوم متاح لفترة واحدة');
         check(!rows('event',$e,$date,$date),'توجد حركة مسجلة بتاريخ '.$date,409);
@@ -192,7 +197,7 @@ function purgeEvidence(){
 function ledger($c,$e,$d){
     $account=leaveAccount($c,$e,$d);
     ['from'=>$from,'to'=>$to]=$account['period'];
-    $entries=[];
+    $entries=$account['saturdays'];
     foreach(requests($e,$from,$to) as $r){
         if($r['type']!=='leave')continue;
         $base=['category'=>$r['category'],'name'=>$account['balance'][$r['category']]['name']??$r['categoryName']??$r['category'],

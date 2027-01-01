@@ -26,6 +26,17 @@ function guardCalendarGroups($previous,$next){
         foreach($p['groups']??[] as $g)check(is_string($g)&&isset($ids[$g]),'المجموعة مرتبطة بسياسة إجازات');
 }
 
+// Preserve published legacy rows until an administrator converts them.
+function guardContinuousTemplates($previous,$next){
+    $prior=array_column($previous['calendarRules']['templates']??[],null,'id');
+    foreach($next['calendarRules']['templates']??[] as $template){
+        foreach($template['week'] as $day=>$hours){
+            check(count($hours)<=1||$hours===($prior[$template['id']]['week'][$day]??null),
+                'حدّد دواماً متصلاً لكل يوم · '.$template['name']);
+        }
+    }
+}
+
 function validatedCalendarPlans($c){
     $cal=$c['calendarRules']??[];
     check(is_array($cal));
@@ -65,7 +76,7 @@ function validatedCalendarPlans($c){
                     $end=$b+($b<$a?86400:0);
                 }
             }
-            check($working,'أضف فترة عمل واحدة للنموذج على الأقل');
+            check($working,'حدّد يوم عمل واحدًا على الأقل للنموذج');
             $templates[$id]=$item;
         }
     }
@@ -147,10 +158,14 @@ function calendarDate($c,$e,$d,$idx=null,$ordinary=false){
         // An official holiday inside a season is never charged to the entitlement.
         if($nature==='official')break;
     }
-    if($duty&&$best&&!$best['shifts'])$best=$duty;
+    if(isset($duty['saturday'])){
+        // Keep ordinary working hours when Saturday was already scheduled.
+        if(empty($best['shifts']))$best=$duty;
+        else $best['saturday']=$duty['saturday'];
+    }elseif($duty&&$best&&!$best['shifts'])$best=$duty;
     if(!$best)return ['type'=>'gap','name'=>'','shifts'=>[]];
     $type=$best['shifts']?'work':(($best['kind']??'holiday')==='holiday'?'holiday':'rest');
-    return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']]+($type==='holiday'&&isset($best['nature'])?['kind'=>$best['nature']]:[]);
+    return ['type'=>$type,'name'=>$best['name']??'','shifts'=>$best['shifts']]+array_intersect_key($best,['saturday'=>1])+($type==='holiday'&&isset($best['nature'])?['kind'=>$best['nature']]:[]);
 }
 
 // Display only. Resolve a private index without exceptional work or holidays.
@@ -179,14 +194,18 @@ function restDay($config,$employee,$date){
 function calendarPreview($c,$d,$employee){
     $idx=calendarIndex($c);$rows=[];$detail=[];$dates=monthDays($d);
     foreach(roster() as $person){
-        $id=$person['eid'];$gaps=[];$work=$covered=0;
+        $id=$person['eid'];$gaps=[];$work=$covered=$flex=$target=0;
         foreach($dates as $date){
             $day=calendarDate($c,$id,$date,$idx);
             if($day['type']==='gap')$gaps[]=$date;
-            if($day['type']==='work')$work++;
+            if(in_array($day['saturday']??'',['one','two'],true)){
+                $flex++;
+                $target=max($target,$day['saturday']==='two'?2:1);
+            }elseif($day['type']==='work')$work++;
             if(!in_array($day['type'],['inactive','gap'],true))$covered++;
             if($employee===$id)$detail[$date]=$day;
         }
+        $work+=min($flex,$target);
         $rows[]=compact('id','work','gaps','covered');
     }
     return compact('rows','detail');

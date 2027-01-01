@@ -29,7 +29,7 @@ with sync_playwright() as play:
  const queue=[{...person,type:'correction',reason:'مراجعة',day:today,id:12,key:'0-in',effective:now,status:'pending',actions:['approved','rejected']}];
  const alert={group:'g',name:'المعلمون',day:today,missing:10,required:10,none:[person],failed:[],suggestOutage:false};
  const outage={...person,eid:'002',name:'اختبار العطل',stage:'open',canDecide:true,attempts:[{stamp:now,outcome:'timeout',ref:88}],groups:{g:'المعلمون'},row:{...row,calendar:{notice:'outage'}}};
- const replies={calendarPreview:{rows:[{id:'001',work:1,gaps:[]},{id:'003',work:0,covered:2,gaps:[]},{id:'002',work:0,gaps:['2027-02-01']}],detail:{'2027-02-01':{type:'work',name:'test',shifts:[]}}},
+ const replies={calendarPreview:{rows:[{id:'001',work:1,gaps:[]},{id:'003',work:0,covered:2,gaps:[]},{id:'002',work:0,gaps:['2027-02-01']}],detail:Object.fromEntries(Array.from({length:28},(_,i)=>['2027-02-'+String(i+1).padStart(2,'0'),i%7===4?{type:'rest',name:'راحة',shifts:[]}:{type:'work',name:'دوام المدرسة',shifts:[['08:00','14:30','school']],saturday:i%7===5?'two':null}]))},
  state:{caps:'self view review leave manage_browsers transport configure manage_sites manage_schedules audit prepare'.split(' '),now,person,today,day:row,history:[row],week:Array(7).fill(row),balance:{},requests:[],device:'approved',eligible:true},
  settings:{reviewStart:today,version:1,calendar:[],staff:[person,{...person,eid:'002'},{...person,eid:'003'}],campus:{lat:0,lng:0},settings:{calendarRules:{groups:[{id:'g',name:'المعلمون',staff:['001']}]},mode:'active',validity:365,late:10,early:10,window:90,pilot:[],scope:{},balances:{},sites:{},plans:[]}},
  monitor:{alerts:[alert],staff:[outage,{...person,stage:'open',row,history:[row],groups:{g:'المعلمون'}}],devices:[],queue,board:[],issues:[],accounts:[],audit:[],digest:{leave:[]},due:1,arrived:1,cutoff:now},
@@ -73,6 +73,9 @@ with sync_playwright() as play:
   for val in ['7|people','7|schedule','2|schedule','5|leaves','0|punch','3|punch','4|reports','6|reports','9|overview']:
    click('destination',val)
    assert p.locator('#changes').inner_text()=='0',val
+   if val=='2|schedule':
+    assert p.locator('.policy-list tbody tr').count()==4
+    snap('policies')
    if val=='7|people':
     for tab in ['members','service','groups']:click('cal','tab|'+tab)
    if val=='7|schedule':
@@ -81,13 +84,23 @@ with sync_playwright() as play:
     for tab in ['types','templates','holidays','duties','preview']:
      click('destination','7|schedule|'+tab)
      assert not p.locator('.year-track').count()
+    assert 'ملخص دوام الموظف' in p.locator('.oa-sub').inner_text()
+    p.locator('#cal-staff-search').fill('003')
     click('cal','check|')
+    assert '003' in p.locator('.cal-editor h3').inner_text()
+    p.locator('.cal-grid button').first.click()
+    assert p.locator('.month-detail tbody tr').count()==28
+    assert '6:30' in p.locator('.month-detail tbody tr').first.inner_text()
+    assert p.locator('.cal-flex').count()==4
+    snap('schedule-detail')
+    p.locator('#cal-staff-search').fill('')
     assert 'موظفون بلا تغطية' not in p.locator('#oa').inner_text()
     assert not p.locator('[name=cal-employee] option[value="002"]').count()
     assert p.locator('.cal-grid').count()==1
     p.locator('[name=cal-employee]').select_option('003')
     assert '003' in p.locator('.cal-editor h3').inner_text()
     p.set_viewport_size({'width':360,'height':780})
+    p.locator('.cal-grid').scroll_into_view_if_needed()
     snap('schedule-mobile')
     p.set_viewport_size({'width':1280,'height':850})
    if val=='5|leaves':
@@ -99,6 +112,18 @@ with sync_playwright() as play:
     p.locator('[name=reviewStart]').fill('2027-02-02')
     p.locator('[name=reviewStart]').dispatch_event('change')
    assert p.locator('#changes').inner_text()=='0',val
+  click('destination','7|schedule|templates')
+  click('cal','add|')
+  assert p.locator('.cal-weekly tbody tr').count()==7
+  assert not p.locator('[data-value^="shift|"]').count()
+  assert p.locator('.cal-weekly').bounding_box()['x']>p.locator('.template-info').bounding_box()['x']
+  p.locator('[name=cal-name]').fill('دوام المدرسة')
+  p.locator('[name=cal-to]').fill('2027-06-30')
+  snap('template')
+  p.set_viewport_size({'width':360,'height':780})
+  p.locator('.cal-weekly').scroll_into_view_if_needed()
+  snap('template-mobile')
+  p.set_viewport_size({'width':1280,'height':850})
   click('destination','7|schedule|holidays')
   for i in range(3):
    click('cal','add|')
@@ -127,6 +152,27 @@ with sync_playwright() as play:
    p.locator(f'[name=cal-target{i}]').select_option('g:g')
   click('cal','index|0')
   assert dict(rows())['cal-name1']=='Duty 1' and dict(rows())['cal-target1']=='g:g'
+  p.locator('[name=cal-saturday0]').select_option('chosen')
+  assert p.locator('dialog[open]').count()==1
+  p.locator('dialog input').first.check()
+  assert p.locator('dialog .save').is_disabled()
+  p.locator('dialog input').nth(1).check()
+  snap('saturday')
+  p.locator('dialog .save').click()
+  click('cal','index|1')
+  assert dict(rows())['cal-picks0']=='2027-02-06,2027-02-13'
+  p.locator('[name=cal-saturday1]').select_option('two')
+  click('cal','index|0')
+  assert dict(rows())['cal-saturday1']=='two'
+  snap('duties')
+  click('cal','index|1')
+  p.locator('[name=cal-saturday1]').select_option('collection')
+  p.locator('[name=cal-firstMonth1]').fill('2027-07')
+  p.locator('[name=cal-firstMonth1]').dispatch_event('change')
+  assert '2027-07-24' in p.locator('.cal-duty:not([hidden])').inner_text()
+  assert '2027-08-07' in p.locator('.cal-duty:not([hidden])').inner_text()
+  p.locator('[name=cal-saturday1]').select_option('one')
+  assert dict(rows())['cal-lastMonth1']=='2027-07'
   click('destination','5|leaves')
   click('leave','tab|policies')
   click('leave','addPolicy|fixed')

@@ -150,6 +150,8 @@ function submit($c,$e,$d,$p){
     }
     $slot=(int)($p['slot']??0);
     $s=$day['slots'][$slot]??null;
+    if(!$s&&$type==='correction'&&isset($day['calendar']['saturday']))
+        $s=schedule($c,$e,$d)[$slot]??null;
     check($s,'لا يوجد دوام في هذا التاريخ');
     $open=array_filter(requests($e,$d,$d),fn($r)=>in_array($r['status'],['pending','approved']));
     foreach($open as $r){
@@ -395,6 +397,7 @@ function dispatch($op,$p){
             return ['revision'=>put('draft','admin:'.$uid,today(),['settings'=>$settings,'base'=>$version])];
         }
         validate($settings);
+        guardContinuousTemplates($c,$settings);
         validateLeave($settings);
         return put('config','',today(),compact('settings')+['reason'=>note($p)]);
     }
@@ -451,7 +454,7 @@ function dispatch($op,$p){
                 $one=day($c,$me,$date);
                 $week[]=array_intersect_key($one,array_flip(['d','status','worked']))+['restDay'=>restDay($c,$me,$date)];
                 if($date<today()&&!$one['pending']&&!$one['events']&&empty($one['absence'])&&!$one['leave']&&empty($one['partial'])
-                    &&$one['slots']&&recordingOn($c,$me,$date)&&absenceWindowEnded($one['slots'],$c)
+                    &&!isset($one['calendar']['saturday'])&&$one['slots']&&recordingOn($c,$me,$date)&&absenceWindowEnded($one['slots'],$c)
                     &&in_array(period($me,$date)['stage']??'open',['open','reopen'],true))$state['explain']=$date;
             }
         }

@@ -38,7 +38,7 @@ function workPolicy($c,$d){return $c;}
 function scope($c,$e){return true;}
 function can($cap){return true;}
 function independent($e,$r){}
-function validateRecipients($c){}
+if(!defined('OA_TEST_DIGEST')){function validateRecipients($c){}}
 function get_current_user_id(){return $GLOBALS['uid'];}
 function note($p){return $p['reason']??'test';}
 function rows($kind=null,$e=null,$from=null,$to=null,$id=null){
