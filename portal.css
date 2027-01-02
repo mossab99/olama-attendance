@@ -581,6 +581,12 @@
 #oa .matrix a{min-height:44px;border-radius:6px}
 #oa .oa-week{margin-block:10px 16px}
 #oa button.more-balance{background:transparent;border:0;margin:0;padding-inline:4px}
+#oa .saturday-summary{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-block:0 16px;padding:12px}
+#oa .saturday-summary h3{font-size:16px;margin:0 0 10px}
+#oa .saturday-summary dl{display:grid;grid-template-columns:repeat(3,1fr);margin:0;text-align:center}
+#oa .saturday-summary dl>div+div{border-inline-start:1px solid var(--line)}
+#oa .saturday-summary dt{color:var(--muted);font-size:14px}
+#oa .saturday-summary dd{margin:2px 0 0;font-size:22px;font-weight:700;color:var(--link)}
 #oa .balance-lines{margin-top:4px;padding:0 14px}
 #oa .balance-lines .line{min-height:49px;font-size:14px}
 #oa .balance-lines .line+.line{border-block-start:1px solid var(--line)}

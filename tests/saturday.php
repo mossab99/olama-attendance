@@ -60,6 +60,9 @@ foreach(dayExceptions($c,'2027-01-01',true)['open'] as $r)
 foreach(['2027-01-02','2027-01-09','2027-01-16'] as $date)
     put('event','admin',$date,['key'=>'0-in','effective'=>at($date,'08:00')]);
 same(balance($c,'admin',$now)['سنوية']['available'],14,'any two qualify, no bonus for extra punches');
+$summary=leaveInfo($c,'admin','2027-01-01')['saturday'];
+same([$summary['required'],$summary['punched']+$summary['attended'],$summary['missing']],[2,3,0],'show actual attendance beyond the quota');
+same(leaveInfo($c,'teacher','2027-01-01')['saturday'],null,'no summary without assignment');
 $c['calendarRules']['duties'][0]['to']='2027-02-28';
 $now='2027-03-01';
 same(balance($c,'admin',$now)['سنوية']['available'],12,'quota resets monthly');

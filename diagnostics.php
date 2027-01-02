@@ -2,7 +2,7 @@
 namespace Olama\Attendance;
 defined('ABSPATH') || exit;
 
-const ATTENDANCE_RELEASE='0.7.0';
+const ATTENDANCE_RELEASE='0.7.1';
 const CLOCK_TOLERANCES=[30,60,120];
 function clockTolerance($policy){
     $seconds=$policy['clockTolerance']??120;

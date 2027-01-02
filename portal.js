@@ -251,6 +251,7 @@ function home(view=state){
    '<div class="hero oa-main oa-'+tone+'">'+employee.face(view,null,tone)+'<div class="sky-actions">'+actions+'</div></div>'+
    (live?'<div id="oa-punch-feedback" aria-live="polite"></div>':'')+tools+'</div></div>'+
    (live?'<div class="quick">'+['leave','permission','correction'].map(v=>button(L(v),'form',v)).join('')+'</div>':'')+
+   (live?saturdaySummary(view.leaveInfo?.saturday):'')+
    (bus?card(ui('مرافقة جولة · حافلة ')+esc(bus.bus)):'')+
    (issue?card(r.conflict?tr('تعارض التكليف · راجع المشرف','Schedule conflict · Contact your supervisor'):
      tr('راجع الحركات الناقصة في تفاصيل اليوم.','Review missing punches in day details.')):'')+
@@ -274,6 +275,14 @@ function adminLinks(compact=false){
  return compact?button(icon('school')+'<span class="sr">'+title+'</span>','tab',tabsAllowed[0]):
    card('<h3>'+title+'</h3>'+tabsAllowed.map(k=>button(ui(tabs[k][0]),'tab',k)).join(''));
 }
+function saturdaySummary(sat){
+ if(!(sat?.required>0))return '';
+ const item=(label,n)=>'<div><dt>'+label+'</dt><dd>'+esc(n)+'</dd></div>';
+ return '<section class="saturday-summary"><h3>'+tr('دوام السبت هذا الشهر','Saturday duty this month')+'</h3><dl>'+
+   item(tr('المطلوب','Required'),sat.required)+
+   item(tr('حضرت','Attended'),sat.punched+sat.attended)+
+   item(tr('المتبقي','Remaining'),sat.missing)+'</dl></section>';
+}
 function compactBalances(view){
  const info=view.leaveInfo;
  const row=(title,value)=>'<div class="line"><span>'+esc(title)+'</span><b>'+esc(value)+'</b></div>';
@@ -284,7 +293,6 @@ function compactBalances(view){
  }).join('');
  return '<div class="line"><h3>'+ui('أرصدتي')+'</h3>'+button(ui('التفاصيل'),'tab','account','more-balance')+'</div><section class="balance-lines">'+
    (lines||ui('لم تُحدّد أرصدة. راجع شؤون الموظفين.'))+
-   (info?.saturday?row(tr('السبت هذا الشهر','Saturday duty this month'),info.saturday.completed+tr(' من ',' of ')+info.saturday.required):'')+
    (info?.fixed?row(ui('عطلك المرصودة'),info.fixed.planned+tr(' من ',' of ')+info.fixed.target):'')+
    (info?row(tr('مغادرات هذا الشهر','Departures this month'),info.usage.count+(info.limits.count?tr(' من ',' of ')+info.limits.count:'')):'')+
    (view.deducted>0?'<div class="deducted">'+row(ui('أيام مخصومة هذا الشهر'),view.deducted)+'</div>':'')+'</section>';

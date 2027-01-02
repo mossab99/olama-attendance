@@ -224,6 +224,19 @@ with sync_playwright() as play:
   snap('small')
   click('tab','home')
   snap('phone')
+  assert not p.locator('.saturday-summary').count()
+  for required,punched,missing in [(2,1,1),(2,3,0),(1,0,1),(0,0,0)]:
+   click('tab','history')
+   p.evaluate('''([required,punched,missing])=>{fixture.state.leaveInfo={usage:{count:0},limits:{},saturday:{required,punched,attended:0,missing}}}''',[required,punched,missing])
+   click('tab','home')
+   card=p.locator('.saturday-summary')
+   if required:
+    assert card.locator('dd').all_inner_texts()==list(map(str,[required,punched,missing]))
+    if missing==1 and required==2:
+     card.scroll_into_view_if_needed()
+     snap('saturday-home')
+   else:assert not card.count()
+  p.evaluate('delete fixture.state.leaveInfo')
   click('tab','history')
   snap('history')
   if gallery:
